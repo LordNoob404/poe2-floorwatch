@@ -190,6 +190,32 @@ test("second HTTP 429 in one run sets abort: true and reset() clears count", () 
   assert.equal(afterReset.error, null);
 });
 
+test("resetRunCounters clears 429 counters while preserving pacing timestamps", () => {
+  const { resetSharedPacer, getSharedPacer } = require("../ratelimit.js");
+  resetSharedPacer();
+  const shared = getSharedPacer();
+  assert.equal(getSharedPacer(), shared);
+
+  let clock = 2000;
+  shared.now = () => clock;
+  shared.sleep = async (ms) => { clock += ms; };
+  shared.lastRequestMs = 2000;
+  shared.recordResponse(429, { "Retry-After": "5" });
+  assert.equal(shared.total429s, 1);
+  assert.equal(shared.consecutive429s, 1);
+  assert.equal(shared.nextAllowedMs, 9000);
+
+  shared.resetRunCounters();
+  assert.equal(shared.total429s, 0);
+  assert.equal(shared.consecutive429s, 0);
+  assert.equal(shared.lastRequestMs, 2000);
+  assert.equal(shared.nextAllowedMs, 9000);
+
+  resetSharedPacer();
+  assert.notEqual(getSharedPacer(), shared);
+  resetSharedPacer();
+});
+
 test("bootstrapper keeps url in activeBootstrapUrls during fetchFn and response.json() and removes it after", async () => {
   const observed = { duringFetch: null, duringJson: null, afterComplete: null };
   const expectedUrl = "https://www.pathofexile.com/api/trade2/fetch/id1?query=s1";

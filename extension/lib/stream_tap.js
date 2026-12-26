@@ -67,12 +67,17 @@
     log("info", "Captured trade search IDs", { league, count: meta.resultIds.length, total: meta.total }, meta.searchId);
   }
 
+  const PASSIVE_INGEST_TIMEOUT_MS = 4000;
+
   async function tryPassiveIngest({ searchId, league, searchUrl, items }) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), PASSIVE_INGEST_TIMEOUT_MS);
     try {
       const harvestResp = await fetch(`${BACKEND_BASE_URL}/api/listings/passive-ingest`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ search_id: searchId, league, search_url: searchUrl, items }),
+        signal: controller.signal,
       });
       const lm = getMonitor();
       if (lm) lm.setBackendOnline(true);
@@ -89,6 +94,8 @@
       if (lm) lm.setBackendOnline(false);
       log("warn", "Passive ingest network error", { error: err instanceof Error ? err.message : String(err) }, searchId);
       return true;
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 
@@ -280,7 +287,7 @@
     return true;
   }
 
-  const api = { mergeChunks, handleSearchResponse, handleFetchResponse, handleCapturedBody, installStreamTap };
+  const api = { mergeChunks, tryPassiveIngest, handleSearchResponse, handleFetchResponse, handleCapturedBody, installStreamTap };
   root.FloorWatchStreamTap = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : self);

@@ -137,3 +137,31 @@ class RuneValuationResponse(BaseModel):
     rune_name: str
     exalt_value: float | None = None
     source: str | None = None
+
+
+class DecodedStatFilter(BaseModel):
+    """Single decoded stat filter constraint from a gzipped PoE2 search query."""
+
+    stat_id: str
+    min: float | None = None
+    max: float | None = None
+
+
+class DecodedSearchQuery(BaseModel):
+    """Normalized summary of a decoded PoE2 trade search query."""
+
+    item_name: str | None = None
+    base_type: str | None = None
+    status_option: str | None = None
+    price_min: float | None = None
+    price_max: float | None = None
+    price_currency: str | None = None
+    corrupted: bool | None = None
+    identified: bool | None = None
+    socket_min: int | None = None
+    socket_max: int | None = None
+    ilvl_min: int | None = None
+    ilvl_max: int | None = None
+    stat_filters: list[DecodedStatFilter] = Field(default_factory=list)
+    is_filtered: bool = False
+    summary_text: str = "Unfiltered item search"

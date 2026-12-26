@@ -84,9 +84,14 @@
     const doFetch = fetchFn || (typeof fetch === "function" ? fetch.bind(globalThis) : null);
     if (!doFetch) return { ok: false, error: "No fetch implementation available." };
     const rl = resolveRateLimit();
-    const activePacer = pacer || (rl && typeof rl.RateLimitPacer === "function" ? new rl.RateLimitPacer() : null);
+    const activePacer =
+      pacer ||
+      (rl && typeof rl.getSharedPacer === "function"
+        ? rl.getSharedPacer()
+        : (rl && typeof rl.RateLimitPacer === "function" ? new rl.RateLimitPacer() : null));
     if (!activePacer) return { ok: false, error: "RateLimitPacer unavailable." };
-    if (typeof activePacer.reset === "function") activePacer.reset();
+    if (typeof activePacer.resetRunCounters === "function") activePacer.resetRunCounters();
+    else if (typeof activePacer.reset === "function") activePacer.reset();
 
     const safeLimit = clampLimit(limit);
     const safeOrigin = normalizeOrigin(origin);
@@ -123,8 +128,7 @@
         const chunkQueryId = chunk.queryId || searchId;
         let url = `${safeOrigin}${activePrefix}/fetch/${chunk.ids.join(",")}?query=${encodeURIComponent(chunkQueryId)}`;
 
-        if (i > 0) await activePacer.waitNext();
-        else if (typeof activePacer.now === "function") activePacer.lastRequestMs = activePacer.now();
+        await activePacer.waitNext();
 
         let retried429 = false;
         let chunkDone = false;

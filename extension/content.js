@@ -1,63 +1,31 @@
 (function () {
   "use strict";
 
-  if (globalThis.__floorwatchContentLoaded) {
-    return;
-  }
-  globalThis.__floorwatchContentLoaded = true;
+  const hasModuleExports = typeof module !== "undefined" && module.exports;
+  if (!hasModuleExports && globalThis.__floorwatchContentLoaded) return;
 
-  const ext = typeof browser !== "undefined" ? browser : chrome;
+  const ext = typeof browser !== "undefined" ? browser : typeof chrome !== "undefined" ? chrome : null;
   const STYLE_ID = "floorwatch-badge-styles";
   const BADGE_CLASS = "floorwatch-pill";
   const MAX_CACHED_HITS = 500;
+  const SELECTOR_MISS_DELAY_MS = 2000;
+  const SELECTOR_MISS_THROTTLE_MS = 60000;
   const cachedHits = new Map();
   let observer = null;
   let rafPending = false;
+  let lastSelectorMissAt = -Infinity;
+  let selectorMissTimer = null;
 
   function ensureStyles() {
-    if (document.getElementById(STYLE_ID)) {
-      return;
-    }
+    if (typeof document === "undefined" || document.getElementById(STYLE_ID)) return;
     const style = document.createElement("style");
     style.id = STYLE_ID;
     style.textContent = [
-      `.${BADGE_CLASS} {`,
-      `  display: inline-flex;`,
-      `  align-items: center;`,
-      `  gap: 4px;`,
-      `  padding: 2px 7px;`,
-      `  margin: 2px 6px;`,
-      `  border-radius: 999px;`,
-      `  border: 1px solid #475569;`,
-      `  background: #0f172a;`,
-      `  color: #cbd5e1;`,
-      `  font: 600 11px/1.35 system-ui, -apple-system, sans-serif;`,
-      `  letter-spacing: 0.02em;`,
-      `  white-space: nowrap;`,
-      `  vertical-align: middle;`,
-      `  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);`,
-      `  pointer-events: auto;`,
-      `}`,
-      `.${BADGE_CLASS}.fw-t3 {`,
-      `  background: #422006;`,
-      `  border-color: #f59e0b;`,
-      `  color: #fde68a;`,
-      `}`,
-      `.${BADGE_CLASS}.fw-t2 {`,
-      `  background: #052e16;`,
-      `  border-color: #10b981;`,
-      `  color: #a7f3d0;`,
-      `}`,
-      `.${BADGE_CLASS}.fw-t1 {`,
-      `  background: #0c4a6e;`,
-      `  border-color: #38bdf8;`,
-      `  color: #bae6fd;`,
-      `}`,
-      `.${BADGE_CLASS}.fw-t0 {`,
-      `  background: #1e293b;`,
-      `  border-color: #64748b;`,
-      `  color: #cbd5e1;`,
-      `}`,
+      `.${BADGE_CLASS} { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; margin: 2px 6px; border-radius: 999px; border: 1px solid #475569; background: #0f172a; color: #cbd5e1; font: 600 11px/1.35 system-ui, -apple-system, sans-serif; letter-spacing: 0.02em; white-space: nowrap; vertical-align: middle; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); pointer-events: auto; }`,
+      `.${BADGE_CLASS}.fw-t3 { background: #422006; border-color: #f59e0b; color: #fde68a; }`,
+      `.${BADGE_CLASS}.fw-t2 { background: #052e16; border-color: #10b981; color: #a7f3d0; }`,
+      `.${BADGE_CLASS}.fw-t1 { background: #0c4a6e; border-color: #38bdf8; color: #bae6fd; }`,
+      `.${BADGE_CLASS}.fw-t0 { background: #1e293b; border-color: #64748b; color: #cbd5e1; }`,
     ].join("\n");
     (document.head || document.documentElement).appendChild(style);
   }
@@ -80,16 +48,32 @@
 
     if (typeof hit.discount_pct === "number" && Number.isFinite(hit.discount_pct)) {
       const pct = Math.round(hit.discount_pct * 100);
-      if (pct > 0) {
-        parts[0] = `T${tier} -${pct}%`;
-      } else if (pct < 0) {
-        parts[0] = `T${tier} +${Math.abs(pct)}%`;
-      }
+      if (pct > 0) parts[0] = `T${tier} -${pct}%`;
+      else if (pct < 0) parts[0] = `T${tier} +${Math.abs(pct)}%`;
     }
-
+    if (typeof hit.deal_score === "number" && Number.isFinite(hit.deal_score) && hit.deal_score > 0) {
+      parts.push(`Score ${Math.round(hit.deal_score)}`);
+    }
+    if (typeof hit.player_fit_score === "number" && Number.isFinite(hit.player_fit_score)) {
+      parts.push(`Fit ${Math.round(hit.player_fit_score)}%`);
+    }
+    if (
+      typeof hit.socketed_value_exalt === "number" &&
+      Number.isFinite(hit.socketed_value_exalt) &&
+      hit.socketed_value_exalt > 0 &&
+      typeof hit.net_price_exalt === "number" &&
+      Number.isFinite(hit.net_price_exalt)
+    ) {
+      const netLabel = Math.abs(hit.net_price_exalt) < 10 ? hit.net_price_exalt.toFixed(1) : Math.round(hit.net_price_exalt);
+      parts.push(`net ${netLabel} ex`);
+    }
     if (typeof hit.roll_top_pct === "number" && Number.isFinite(hit.roll_top_pct)) {
       const rollLabel = hit.roll_top_pct < 1 ? hit.roll_top_pct.toFixed(1) : Math.round(hit.roll_top_pct);
       parts.push(`Top ${rollLabel}%`);
+    }
+    if (typeof hit.listing_age_hours === "number" && Number.isFinite(hit.listing_age_hours)) {
+      const h = Math.max(0, hit.listing_age_hours);
+      parts.push(h < 1 ? `${Math.round(h * 60)}m` : h < 48 ? `${Math.round(h)}h` : `${Math.round(h / 24)}d`);
     }
 
     return parts.join(" | ");
@@ -129,6 +113,21 @@
     }
     if (typeof hit.deal_score === "number" && Number.isFinite(hit.deal_score)) {
       lines.push(`Deal Score: ${formatNumber(hit.deal_score, 0)}/100`);
+    }
+    if (typeof hit.player_fit_score === "number" && Number.isFinite(hit.player_fit_score)) {
+      lines.push(`Player Fit: ${formatNumber(hit.player_fit_score, 0)}%`);
+    }
+    if (typeof hit.desired_roll_top_pct === "number" && Number.isFinite(hit.desired_roll_top_pct)) {
+      lines.push(`Desired Roll Top: ${formatNumber(hit.desired_roll_top_pct)}%`);
+    }
+    if (typeof hit.meets_desired_mins === "boolean") {
+      lines.push(`Meets Desired Mins: ${hit.meets_desired_mins ? "yes" : "no"}`);
+    }
+    if (typeof hit.socketed_value_exalt === "number" && Number.isFinite(hit.socketed_value_exalt) && hit.socketed_value_exalt > 0) {
+      lines.push(`Socketed Rune Value: ${formatNumber(hit.socketed_value_exalt)} ex`);
+      if (typeof hit.net_price_exalt === "number" && Number.isFinite(hit.net_price_exalt)) {
+        lines.push(`Net Price: ${formatNumber(hit.net_price_exalt)} ex`);
+      }
     }
     if (typeof hit.expected_profit_exalt === "number" && Number.isFinite(hit.expected_profit_exalt)) {
       lines.push(`Expected Profit (P50): ${formatNumber(hit.expected_profit_exalt)} ex`);
@@ -232,7 +231,7 @@
   }
 
   function applyBadge(hit) {
-    if (!hit || typeof hit.listing_id !== "string" || !hit.listing_id) {
+    if (typeof document === "undefined" || !hit || typeof hit.listing_id !== "string" || !hit.listing_id) {
       return false;
     }
 
@@ -270,7 +269,7 @@
   }
 
   function ensureObserver() {
-    if (observer || typeof MutationObserver !== "function") {
+    if (observer || typeof document === "undefined" || typeof MutationObserver !== "function") {
       return;
     }
     const target = document.body || document.documentElement;
@@ -316,26 +315,74 @@
     });
   }
 
-  function applyBadges(results) {
-    if (!Array.isArray(results) || results.length === 0) {
-      return;
+  function scheduleSelectorMissCheck(results, opts) {
+    if (!Array.isArray(results) || results.length === 0) return false;
+    const doc = opts && opts.document ? opts.document : typeof document !== "undefined" ? document : null;
+    if (!doc || typeof doc.querySelector !== "function") return false;
+    const runtime = opts && "runtime" in opts ? opts.runtime : ext && ext.runtime ? ext.runtime : null;
+    const warn = opts && typeof opts.warn === "function" ? opts.warn : console.warn.bind(console);
+    const nowFn = opts && typeof opts.now === "function" ? opts.now : Date.now;
+    const setTimer = opts && typeof opts.setTimeout === "function" ? opts.setTimeout : setTimeout;
+    const clearTimer = opts && typeof opts.clearTimeout === "function" ? opts.clearTimeout : typeof clearTimeout === "function" ? clearTimeout : null;
+    const delayMs = opts && typeof opts.delayMs === "number" ? opts.delayMs : SELECTOR_MISS_DELAY_MS;
+    const throttleMs = opts && typeof opts.throttleMs === "number" ? opts.throttleMs : SELECTOR_MISS_THROTTLE_MS;
+    if (opts && opts.reset) {
+      lastSelectorMissAt = -Infinity;
+      if (selectorMissTimer !== null && typeof selectorMissTimer !== "boolean" && clearTimer) clearTimer(selectorMissTimer);
+      selectorMissTimer = null;
     }
+    if (selectorMissTimer !== null || nowFn() - lastSelectorMissAt < throttleMs) return false;
+    let fired = false;
+    selectorMissTimer = true;
+    const handle = setTimer(() => {
+      fired = true;
+      selectorMissTimer = null;
+      const matched = results.some(
+        (hit) => hit && typeof hit.listing_id === "string" && hit.listing_id && doc.querySelector(`[data-id="${escapeId(hit.listing_id)}"]`)
+      );
+      if (matched) return;
+      const firedAt = nowFn();
+      if (firedAt - lastSelectorMissAt < throttleMs) return;
+      lastSelectorMissAt = firedAt;
+      const sampleId = (results[0] && results[0].listing_id) || "";
+      warn(`[FloorWatch] Selector miss: 0 DOM rows matched ${results.length} result(s) (sampleId=${sampleId})`);
+      if (runtime && typeof runtime.sendMessage === "function") {
+        try {
+          const res = runtime.sendMessage({ type: "CONTENT_SELECTOR_MISS", count: results.length, sampleId });
+          if (res && typeof res.catch === "function") res.catch(() => {});
+        } catch (_err) {
+          // Best-effort telemetry must never break the content script.
+        }
+      }
+    }, delayMs);
+    if (!fired) selectorMissTimer = handle == null ? true : handle;
+    return true;
+  }
+
+  function applyBadges(results) {
+    if (!Array.isArray(results) || results.length === 0) return 0;
     ensureStyles();
     ensureObserver();
-
+    let matched = 0;
     for (const hit of results) {
       cacheHit(hit);
-      applyBadge(hit);
+      if (applyBadge(hit)) matched += 1;
     }
+    if (matched === 0) scheduleSelectorMissCheck(results);
+    return matched;
   }
 
-  if (ext && ext.runtime && ext.runtime.onMessage) {
-    ext.runtime.onMessage.addListener((message) => {
-      if (message && message.type === "SCORE_BADGES" && Array.isArray(message.results)) {
-        applyBadges(message.results);
-      }
-    });
+  if (!globalThis.__floorwatchContentLoaded) {
+    globalThis.__floorwatchContentLoaded = true;
+    if (ext && ext.runtime && ext.runtime.onMessage) {
+      ext.runtime.onMessage.addListener((message) => {
+        if (message && message.type === "SCORE_BADGES" && Array.isArray(message.results)) applyBadges(message.results);
+      });
+    }
+    ensureObserver();
   }
 
-  ensureObserver();
+  if (hasModuleExports) {
+    module.exports = { formatBadgeText, formatTooltip, tierClass, applyBadges, scheduleSelectorMissCheck };
+  }
 })();

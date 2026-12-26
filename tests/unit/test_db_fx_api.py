@@ -1380,14 +1380,20 @@ def test_v12_retrain_delete_simulate_and_prune_endpoints(tmp_path: Path) -> None
         # Prune via JSON body
         pr = client.post("/api/maintenance/prune", json={"max_age_days": 30})
         assert pr.status_code == 200
-        assert pr.json() == {"pruned": 1}
+        pr_data = pr.json()
+        assert pr_data["pruned"] == 1
+        assert isinstance(pr_data["snapshots_pruned"], int) and pr_data["snapshots_pruned"] >= 0
+        assert isinstance(pr_data["artifacts_removed"], int) and pr_data["artifacts_removed"] >= 0
         remaining = repo.list_events(search_id="life")
         assert [e.listing_id for e in remaining] == ["sim1"]
 
         # Prune via query param
         pr2 = client.post("/api/maintenance/prune?max_age_days=1")
         assert pr2.status_code == 200
-        assert pr2.json() == {"pruned": 0}
+        pr2_data = pr2.json()
+        assert pr2_data["pruned"] == 0
+        assert isinstance(pr2_data["snapshots_pruned"], int) and pr2_data["snapshots_pruned"] >= 0
+        assert isinstance(pr2_data["artifacts_removed"], int) and pr2_data["artifacts_removed"] >= 0
 
         # Delete watchlist
         app.state.last_watchlist_alert_ts = {"life": 123.0}

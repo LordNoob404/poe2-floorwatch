@@ -367,3 +367,19 @@
   gap: 6px;
   flex-wrap: wrap;
 }
+
+.wl-drivers-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 5px 9px;
+  background: var(--bg-detail);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.wl-drivers-note {
+  font-size: 11px;
+  color: var(--text-dim);
+}

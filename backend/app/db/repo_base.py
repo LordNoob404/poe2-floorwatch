@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from app.db.database import DEFAULT_DB_PATH, connect, init_db
+from app.features.query_decoder import decode_search_query
 from app.schemas import BucketDiagnostic, DriftStatus, WatchlistConfig, WatchlistSummary
+from app.schemas_v2 import DecodedSearchQuery
 
 
 def _utc_now_iso() -> str:
@@ -63,6 +65,38 @@ def _parse_json_dict(raw: str | None) -> dict[str, Any]:
         return {}
 
 
+def _row_to_listing_dict(
+    r: sqlite3.Row,
+    *,
+    include_raw: bool = False,
+    include_gone: bool = False,
+) -> dict[str, Any]:
+    keys = r.keys()
+    out: dict[str, Any] = {
+        "listing_id": str(r["listing_id"]),
+        "search_id": r["search_id"],
+        "indexed_at": r["indexed_at"],
+        "first_seen_at": r["first_seen_at"],
+        "last_seen_at": r["last_seen_at"],
+        "price_amount": r["price_amount"],
+        "price_currency": r["price_currency"],
+        "price_exalt": r["price_exalt"],
+        "socketed_value_exalt": r["socketed_value_exalt"] if "socketed_value_exalt" in keys else None,
+        "net_price_exalt": r["net_price_exalt"] if "net_price_exalt" in keys else None,
+        "fx_status": r["fx_status"],
+        "has_buyout_fee": bool(r["has_buyout_fee"]),
+        "source": r["source"],
+        "features": _parse_json_dict(r["features_json"]),
+        "raw": (_parse_json_dict(r["raw_json"]) if r["raw_json"] else None) if include_raw else None,
+    }
+    if include_gone:
+        out["gone_at"] = r["gone_at"]
+        out["estimated_sold"] = bool(r["estimated_sold"])
+        out["lifecycle_status"] = r["lifecycle_status"]
+        out["sold_confidence"] = r["sold_confidence"]
+    return out
+
+
 _WATCHLIST_SELECT = """
 SELECT
     w.search_id,
@@ -76,6 +110,7 @@ SELECT
     w.listing_count,
     w.item_name,
     w.item_group,
+    w.search_query_json,
     ms.mode AS model_mode,
     ms.cv_pinball_loss AS cv_pinball_loss,
     ms.cv_mdape AS cv_mdape,
@@ -119,6 +154,16 @@ def _row_to_watchlist_summary(
         [str(w) for w in raw_warnings] if isinstance(raw_warnings, list) else []
     )
 
+    search_query: DecodedSearchQuery | None = None
+    raw_sq = row["search_query_json"] if "search_query_json" in row.keys() else None
+    if raw_sq:
+        try:
+            search_query = DecodedSearchQuery.model_validate(_parse_json_dict(raw_sq))
+        except Exception:
+            search_query = None
+    if search_query is None:
+        _, search_query = decode_search_query(row["search_id"], row["search_url"])
+
     listing_count = int(row["listing_count"])
     return WatchlistSummary(
         search_id=row["search_id"],
@@ -144,6 +189,7 @@ def _row_to_watchlist_summary(
         buckets=buckets,
         drift=drift,
         negative_mod_warnings=negative_mod_warnings,
+        search_query=search_query,
     )
 
 

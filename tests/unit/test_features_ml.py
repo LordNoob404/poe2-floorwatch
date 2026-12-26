@@ -736,8 +736,8 @@ def test_v11_fisher_four_mod_calibration() -> None:
     )
     pct, _ = compute_roll_percentiles(cand, [])
     assert pct is not None
-    # Exact discrete DP combined tail probability for 4 mods at p_i=0.30 is ~27.77% (Fisher chi2_8 ~29.18%, NOT 0.30^4 = 0.81%!).
-    assert pct == pytest.approx(27.77, abs=0.1)
+    # Exact discrete DP combined tail probability for 4 mods at p_i=0.30 is ~27.46% (higher-res dynamic score_scale; Fisher chi2_8 ~29.18%, NOT 0.30^4 = 0.81%!).
+    assert pct == pytest.approx(27.46, abs=0.1)
     assert pct > 20.0
 
     # Single-mod identity: Fisher chi2_2(-2*log(p)) == p.

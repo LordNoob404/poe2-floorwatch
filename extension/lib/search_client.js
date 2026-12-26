@@ -11,10 +11,33 @@
   const bootstrapper = root.FloorWatchBootstrapper;
   const tabState = root.FloorWatchTabState;
 
+  const BACKEND_TIMEOUT_MS = 15000;
+
   const log = (level, msg, meta, searchId) => {
     const l = root.FloorWatchLogger;
     if (l && typeof l[level] === "function") l[level]("search_client", msg, meta, searchId);
   };
+
+  function resolvePacer(pacer) {
+    if (pacer) return pacer;
+    const rl = root.FloorWatchRateLimit || (typeof require === "function" ? require("../ratelimit.js") : null);
+    return rl && typeof rl.getSharedPacer === "function" ? rl.getSharedPacer() : null;
+  }
+
+  async function postRefreshIds(url, payload) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), BACKEND_TIMEOUT_MS);
+    try {
+      return await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: payload,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   function hasActivePenalty(headers) {
     const rl = root.FloorWatchRateLimit;
@@ -27,11 +50,13 @@
     }
   }
 
-  async function postTradeSearchQuery(meta, queryObj, sortObj, preferredCand, statusOut) {
+  async function postTradeSearchQuery(meta, queryObj, sortObj, preferredCand, statusOut, pacer) {
     if (!meta || !meta.league || !queryObj) return null;
+    const activePacer = resolvePacer(pacer);
     const postCandidates = buildPostSearchCandidates(meta, preferredCand);
     const body = JSON.stringify({ query: queryObj, sort: sortObj || { price: "asc" } });
     for (const cand of postCandidates) {
+      if (activePacer && typeof activePacer.waitNext === "function") await activePacer.waitNext();
       if (bootstrapper && bootstrapper.activeBootstrapUrls) bootstrapper.activeBootstrapUrls.add(cand.url);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
@@ -43,6 +68,9 @@
           body,
           signal: controller.signal,
         });
+        if (activePacer && typeof activePacer.recordResponse === "function") {
+          activePacer.recordResponse(resp.status, resp.headers);
+        }
         if (resp.status === 429 || hasActivePenalty(resp.headers)) {
           if (statusOut) { statusOut.rateLimited = true; statusOut.status = resp.status; }
           log("warn", `Search POST stopped due to rate limit (HTTP ${resp.status})`, { url: cand.url, status: resp.status }, meta.searchId);
@@ -74,8 +102,9 @@
     return null;
   }
 
-  async function tryFetchSearchIds(meta, statusOut) {
+  async function tryFetchSearchIds(meta, statusOut, pacer) {
     if (!meta || !meta.searchId || !meta.league) return null;
+    const activePacer = resolvePacer(pacer);
     const origin = meta.origin || "https://www.pathofexile.com";
     const isPoE2Domain = origin.toLowerCase().includes("pathofexile2");
     const encodedLeague = encodeURIComponent(meta.league);
@@ -90,7 +119,7 @@
           (typeof decodedQuery.type === "string" && decodedQuery.type.trim()) || "";
         if (qName) meta.inferredLabel = meta.league ? `${qName} (${meta.league})` : qName;
       }
-      const postRes = await postTradeSearchQuery(meta, decodedQuery, { price: "asc" }, null, statusOut);
+      const postRes = await postTradeSearchQuery(meta, decodedQuery, { price: "asc" }, null, statusOut, activePacer);
       if (postRes) return postRes;
       if (statusOut && statusOut.rateLimited) return null;
       log("info", "Search POST yielded no IDs; falling back to GET", { league: meta.league }, meta.searchId);
@@ -112,6 +141,7 @@
       const key = cand.url.toLowerCase();
       if (seenGet.has(key)) continue;
       seenGet.add(key);
+      if (activePacer && typeof activePacer.waitNext === "function") await activePacer.waitNext();
       if (bootstrapper && bootstrapper.activeBootstrapUrls) bootstrapper.activeBootstrapUrls.add(cand.url);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 6000);
@@ -121,6 +151,9 @@
           headers: { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" },
           signal: controller.signal,
         });
+        if (activePacer && typeof activePacer.recordResponse === "function") {
+          activePacer.recordResponse(resp.status, resp.headers);
+        }
         if (resp.status === 429 || hasActivePenalty(resp.headers)) {
           if (statusOut) { statusOut.rateLimited = true; statusOut.status = resp.status; }
           log("warn", `Search GET stopped due to rate limit (HTTP ${resp.status})`, { url: cand.url, status: resp.status }, meta.searchId);
@@ -196,18 +229,23 @@
       result_total: typeof fetched.total === "number" ? fetched.total : null,
     });
     let targetId = meta.searchId;
-    let resp = await fetch(`${BACKEND_BASE_URL}/api/watchlists/${encodeURIComponent(targetId)}/refresh-ids`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: payload,
-    });
-    if (resp.status === 404 && fetched.searchId && fetched.searchId !== targetId) {
-      targetId = fetched.searchId;
-      resp = await fetch(`${BACKEND_BASE_URL}/api/watchlists/${encodeURIComponent(targetId)}/refresh-ids`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: payload,
-      });
+    let resp;
+    try {
+      resp = await postRefreshIds(
+        `${BACKEND_BASE_URL}/api/watchlists/${encodeURIComponent(targetId)}/refresh-ids`,
+        payload
+      );
+      if (resp.status === 404 && fetched.searchId && fetched.searchId !== targetId) {
+        targetId = fetched.searchId;
+        resp = await postRefreshIds(
+          `${BACKEND_BASE_URL}/api/watchlists/${encodeURIComponent(targetId)}/refresh-ids`,
+          payload
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      log("warn", `refresh-ids backend request failed: ${msg}`, { error: msg }, targetId);
+      return { ok: false, error: `Backend request failed: ${msg}` };
     }
     if (!resp.ok) {
       log("warn", `refresh-ids backend HTTP ${resp.status}`, { status: resp.status }, targetId);

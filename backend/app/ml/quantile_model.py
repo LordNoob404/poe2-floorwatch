@@ -20,9 +20,10 @@ from app.ml.features_matrix import (
     compute_feature_schema_and_weights,
 )
 from app.ml.hierarchy import (
-    _HIER_SHRINK_M, _MIN_SIGMA, _bucket_hierarchy, _build_mad_upper_cutoff,
+    _HIER_SHRINK_M_SIGMA, _MIN_SIGMA, _bucket_hierarchy, _build_mad_upper_cutoff,
     _fit_hierarchical_baselines, _fit_hierarchical_sigmas, _lookup_baselines,
-    _lookup_hierarchical, model_artifact_path,
+    _lookup_hierarchical, model_artifact_path, weighted_mad_sigma, weighted_median,
+    weighted_pinball_loss, weighted_quantile,
 )
 from app.schemas import ExtractedItem, ModelDiagnostics
 
@@ -40,7 +41,7 @@ __all__ = [
 def _make_regressor(n_samples: int, quantile: float = 0.20, monotonic_cst: list[int] | None = None) -> HistGradientBoostingRegressor:
     return HistGradientBoostingRegressor(
         loss="quantile", quantile=quantile, max_depth=4,
-        min_samples_leaf=max(5, min(15, n_samples // 15)), learning_rate=0.06,
+        min_samples_leaf=max(5, min(10, n_samples // 15)), learning_rate=0.06,
         max_iter=150, l2_regularization=0.1, monotonic_cst=monotonic_cst, random_state=42,
     )
 
@@ -74,6 +75,15 @@ def _filter_clean_rows_with_weights(
         if row.get("lifecycle_status") == "repriced" and row.get("gone_at") is not None:
             continue
         feats = _load_features(row)
+        raw_sock_val = row.get("socketed_value_exalt")
+        if (
+            isinstance(raw_sock_val, (int, float))
+            and not isinstance(raw_sock_val, bool)
+            and math.isfinite(float(raw_sock_val))
+            and float(raw_sock_val) >= 0.0
+            and feats.get("socketed_value_exalt") is None
+        ):
+            feats = {**feats, "socketed_value_exalt": float(raw_sock_val)}
         raw_price = row.get("price_exalt")
         if use_net_rune_price:
             raw_net = row.get("net_price_exalt")
@@ -81,6 +91,16 @@ def _filter_clean_rows_with_weights(
                 raw_net = feats.get("net_price_exalt")
             if isinstance(raw_net, (int, float)) and not isinstance(raw_net, bool) and math.isfinite(float(raw_net)) and float(raw_net) > 0.0:
                 raw_price = raw_net
+            elif (
+                isinstance(raw_price, (int, float))
+                and not isinstance(raw_price, bool)
+                and math.isfinite(float(raw_price))
+            ):
+                eff_sv = feats.get("socketed_value_exalt")
+                if isinstance(eff_sv, (int, float)) and not isinstance(eff_sv, bool) and math.isfinite(float(eff_sv)) and float(eff_sv) >= 0.0:
+                    derived_net = max(0.0, float(raw_price) - 0.8 * float(eff_sv))
+                    if derived_net > 0.0:
+                        raw_price = derived_net
         if row.get("fx_status") != "ok" or raw_price is None or isinstance(raw_price, bool):
             continue
         try:
@@ -201,7 +221,11 @@ def train_quantile_model(
     focus_mults = _desired_focus_mults(clean_rows, desired_prefs, focus_training_on_desired)
     sample_weights = prep["sample_weights"] * np.asarray(sold_mults, dtype=np.float64) * focus_mults
     bkeys, hier_lists, monotonic_cst = prep["bkeys"], prep["hier_lists"], prep["monotonic_cst"]
-    global_q20, global_q50, hier_q20, hier_q50 = prep["global_q20"], prep["global_q50"], prep["hier_q20"], prep["hier_q50"]
+    # Recompute hierarchical baselines using full sample_weights (recency * dedup * sold * focus).
+    global_q20, global_q50, hier_q20, hier_q50 = _fit_hierarchical_baselines(
+        hier_lists, y, sample_weights=sample_weights
+    )
+    final_base_20, final_base_50 = _lookup_baselines(hier_lists, global_q20, global_q50, hier_q20, hier_q50)
 
     n_splits = min(5, n_samples)
     bk_counts = Counter(bkeys)
@@ -213,33 +237,58 @@ def train_quantile_model(
         splits = list(KFold(n_splits=n_splits, shuffle=True, random_state=42).split(X))
 
     oof_base_20 = np.empty(n_samples, dtype=np.float64)
-    oof_pred_20 = np.empty(n_samples, dtype=np.float64)
+    oof_base_50 = np.empty(n_samples, dtype=np.float64)
+    oof_pred_20_obs = np.empty(n_samples, dtype=np.float64)
+    oof_pred_20_fresh = np.empty(n_samples, dtype=np.float64)
+    oof_pred_50 = np.empty(n_samples, dtype=np.float64)
     for tr_idx, va_idx in splits:
         tr_h, va_h = [hier_lists[j] for j in tr_idx], [hier_lists[j] for j in va_idx]
-        g20, g50, h20, h50 = _fit_hierarchical_baselines(tr_h, y[tr_idx], m=_HIER_SHRINK_M)
-        tr_b20, _ = _lookup_baselines(tr_h, g20, g50, h20, h50)
-        va_b20, _ = _lookup_baselines(va_h, g20, g50, h20, h50)
-        fold_model = _make_regressor(len(tr_idx), quantile=0.20, monotonic_cst=monotonic_cst)
-        fold_model.fit(X[tr_idx], y[tr_idx] - tr_b20, sample_weight=sample_weights[tr_idx])
+        tr_sw = sample_weights[tr_idx]
+        g20, g50, h20, h50 = _fit_hierarchical_baselines(tr_h, y[tr_idx], sample_weights=tr_sw)
+        tr_b20, tr_b50 = _lookup_baselines(tr_h, g20, g50, h20, h50)
+        va_b20, va_b50 = _lookup_baselines(va_h, g20, g50, h20, h50)
+        fold_q20 = _make_regressor(len(tr_idx), quantile=0.20, monotonic_cst=monotonic_cst)
+        fold_q20.fit(X[tr_idx], y[tr_idx] - tr_b20, sample_weight=tr_sw)
+        fold_q50 = _make_regressor(len(tr_idx), quantile=0.50, monotonic_cst=monotonic_cst)
+        fold_q50.fit(X[tr_idx], y[tr_idx] - tr_b50, sample_weight=tr_sw)
+        X_va_fresh = X[va_idx].copy()
+        X_va_fresh[:, -1] = 0.0
         oof_base_20[va_idx] = va_b20
-        oof_pred_20[va_idx] = va_b20 + fold_model.predict(X[va_idx])
+        oof_base_50[va_idx] = va_b50
+        oof_pred_20_obs[va_idx] = va_b20 + fold_q20.predict(X[va_idx])
+        oof_pred_20_fresh[va_idx] = va_b20 + fold_q20.predict(X_va_fresh)
+        oof_pred_50[va_idx] = va_b50 + fold_q50.predict(X[va_idx])
 
-    cv_pinball = _pinball_loss(y, oof_pred_20, quantile=0.20)
-    base_pinball = _pinball_loss(y, oof_base_20, quantile=0.20)
+    cv_pinball = weighted_pinball_loss(y, oof_pred_20_obs, sample_weights, quantile=0.20)
+    base_pinball = weighted_pinball_loss(y, oof_base_20, sample_weights, quantile=0.20)
     cv_skill_score = 1.0 - (cv_pinball / base_pinball) if base_pinball > 1e-9 else 0.0
-    cal_shift_log = float(np.clip(np.quantile(y - oof_pred_20, 0.20), -0.25, 0.25))
-    cv_coverage = float(np.mean(y <= (oof_pred_20 + cal_shift_log)))
-    abs_oof = np.abs(y - oof_pred_20)
-    oof_sigma = max(_MIN_SIGMA, 1.4826 * float(np.median(abs_oof)))
-    hier_sigma = _fit_hierarchical_sigmas(hier_lists, abs_oof, oof_sigma, m=_HIER_SHRINK_M)
-    pred_prices = np.exp(oof_pred_20 + cal_shift_log)
-    cv_mdape = float(np.median(np.abs(pred_prices - prices) / prices))
     use_gbdt = cv_skill_score >= -0.05
+    # Estimate dispersion from P50 residuals (not P20) to avoid inflating/collapsing sigma.
+    active_oof_50 = oof_pred_50 if use_gbdt else oof_base_50
+    abs_oof_50 = np.abs(y - active_oof_50)
+    oof_sigma = weighted_mad_sigma(abs_oof_50, sample_weights)
+    hier_sigma = _fit_hierarchical_sigmas(
+        hier_lists, abs_oof_50, oof_sigma, m=_HIER_SHRINK_M_SIGMA, sample_weights=sample_weights
+    )
+    row_sigmas = np.asarray(
+        [_lookup_hierarchical(ch, hier_sigma, oof_sigma) for ch in hier_lists],
+        dtype=np.float64,
+    )
+    # Normalized Conformalized Quantile Regression (CQR) calibrated at fresh inference age (0h).
+    active_oof_20_fresh = oof_pred_20_fresh if use_gbdt else oof_base_20
+    cqr_z = float(np.clip(weighted_quantile((y - active_oof_20_fresh) / row_sigmas, sample_weights, 0.20), -0.75, 0.75))
+    cal_shifts = np.clip(cqr_z * row_sigmas, -0.35, 0.35)
+    cal_shift_log = float(np.clip(weighted_quantile(y - active_oof_20_fresh, sample_weights, 0.20), -0.25, 0.25))
+    below_mask = (y <= (active_oof_20_fresh + cal_shifts)).astype(np.float64)
+    w_sum = float(np.sum(sample_weights))
+    cv_coverage = float(np.sum(sample_weights * below_mask) / w_sum) if w_sum > 0.0 else float(np.mean(below_mask))
+    pred_prices = np.exp(active_oof_20_fresh + cal_shifts)
+    cv_mdape = weighted_median(np.abs(pred_prices - prices) / prices, sample_weights)
 
     final_q20 = _make_regressor(n_samples, quantile=0.20, monotonic_cst=monotonic_cst)
-    final_q20.fit(X, y - prep["final_base_20"], sample_weight=sample_weights)
+    final_q20.fit(X, y - final_base_20, sample_weight=sample_weights)
     final_q50 = _make_regressor(n_samples, quantile=0.50, monotonic_cst=monotonic_cst)
-    final_q50.fit(X, y - prep["final_base_50"], sample_weight=sample_weights)
+    final_q50.fit(X, y - final_base_50, sample_weight=sample_weights)
 
     buckets: list[dict[str, Any]] = []
     for bk, cnt in sorted(bk_counts.items(), key=lambda kv: (-kv[1], kv[0])):
@@ -255,6 +304,7 @@ def train_quantile_model(
     artifact_path = model_artifact_path(target_dir, search_id)
     stat_hashes, frequent_enchants = prep["stat_hashes"], prep["frequent_enchants"]
     extra_keys, neg_warnings = prep["extra_feature_keys"], prep["negative_mod_warnings"]
+    drawback_hashes = prep.get("drawback_mod_hashes", list(neg_warnings))
     top_drivers = _build_top_drivers(clean_rows, prep["mod_weights"])
 
     feature_schema: dict[str, Any] = {
@@ -263,7 +313,7 @@ def train_quantile_model(
         "n_features": prep["n_features"],
         "diagnostics_extra": {
             "cv_coverage": cv_coverage, "cv_skill_score": cv_skill_score, "oof_sigma": oof_sigma,
-            "cal_shift_log": cal_shift_log, "use_gbdt": use_gbdt, "buckets": buckets,
+            "cal_shift_log": cal_shift_log, "cqr_z": cqr_z, "use_gbdt": use_gbdt, "buckets": buckets,
             "negative_mod_warnings": neg_warnings, "top_drivers": top_drivers,
         },
     }
@@ -273,8 +323,10 @@ def train_quantile_model(
         "bucket_q20": {bk: hier_q20[bk] for bk in bk_counts if bk in hier_q20},
         "bucket_q50": {bk: hier_q50[bk] for bk in bk_counts if bk in hier_q50},
         "hier_q20": hier_q20, "hier_q50": hier_q50, "hier_sigma": hier_sigma,
-        "cal_shift_log": cal_shift_log, "oof_sigma": oof_sigma, "cv_coverage": cv_coverage, "cv_skill_score": cv_skill_score,
-        "mod_weights": prep["mod_weights"], "top_drivers": top_drivers, "negative_mod_warnings": neg_warnings, "buckets": buckets,
+        "cal_shift_log": cal_shift_log, "cqr_z": cqr_z, "oof_sigma": oof_sigma, "cv_coverage": cv_coverage, "cv_skill_score": cv_skill_score,
+        "mod_weights": prep["mod_weights"], "top_drivers": top_drivers, "negative_mod_warnings": neg_warnings,
+        "drawback_mod_hashes": drawback_hashes, "use_net_rune_price": bool(use_net_rune_price),
+        "buckets": buckets,
         "stat_hashes": stat_hashes, "stat_hash_index": prep["stat_hash_index"],
         "frequent_enchants": frequent_enchants, "enchant_index": prep["enchant_index"],
         "frequent_enchant_set": prep["frequent_enchant_set"], "extra_feature_keys": extra_keys,
@@ -292,9 +344,13 @@ def train_quantile_model(
     ), bundle
 
 
-def predict_model_details(bundle: dict[str, Any], candidate: ExtractedItem) -> tuple[float, float, float]:
+def predict_model_details(
+    bundle: dict[str, Any],
+    candidate: ExtractedItem,
+    socketed_value_exalt: float | None = None,
+) -> tuple[float, float, float]:
     """Predict `(floor_q20, median_q50, bucket_sigma)` in Exalted Orbs."""
-    x = _candidate_to_vector(bundle, candidate)
+    x = _candidate_to_vector(bundle, candidate, socketed_value_exalt=socketed_value_exalt)
     global_sigma = float(bundle.get("oof_sigma") or _MIN_SIGMA)
     if "model_q20" not in bundle or ("hier_q20" not in bundle and "bucket_q20" not in bundle):
         val = float(np.exp(float(bundle["model"].predict(x)[0])))
@@ -318,9 +374,14 @@ def predict_model_details(bundle: dict[str, Any], candidate: ExtractedItem) -> t
         pred50_log = base50 + float(bundle["model_q50"].predict(x)[0])
     else:
         pred20_log, pred50_log = base20, base50
-    floor_q20 = float(np.exp(pred20_log + float(bundle.get("cal_shift_log", 0.0))))
+    eff_sigma = max(_MIN_SIGMA, bucket_sigma)
+    if "cqr_z" in bundle:
+        shift = float(np.clip(float(bundle["cqr_z"]) * eff_sigma, -0.35, 0.35))
+    else:
+        shift = float(bundle.get("cal_shift_log", 0.0))
+    floor_q20 = float(np.exp(pred20_log + shift))
     median_q50 = float(np.exp(pred50_log))
-    return (floor_q20, max(floor_q20, median_q50), max(_MIN_SIGMA, bucket_sigma))
+    return (floor_q20, max(floor_q20, median_q50), eff_sigma)
 
 
 def predict_model_floors(bundle: dict[str, Any], candidate: ExtractedItem) -> tuple[float, float]:

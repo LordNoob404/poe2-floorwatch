@@ -6,6 +6,7 @@ import math
 from datetime import datetime, timezone
 from typing import Any
 
+from app.ml.hierarchy import _build_mad_upper_cutoff
 from app.ml.pareto_parse import (
     _MIN_BUCKET_COMPARABLES,
     _MIN_SOFT_BUCKET_COMPARABLES,
@@ -15,6 +16,7 @@ from app.ml.pareto_parse import (
     _ParsedListing,
     _build_cand_mods,
     _dedup_by_seller,
+    _effective_price,
     _live_age_hours,
     _load_features,
     _norm_roll,
@@ -57,7 +59,17 @@ def _select_eligible(
             continue
 
         cached = row.get("_parsed_pareto") if isinstance(row, dict) else None
-        if isinstance(cached, _ParsedListing) and abs(cached.price_exalt - price_exalt) <= 1e-9:
+        raw_net = row.get("net_price_exalt") if isinstance(row, dict) else None
+        raw_sock_val = row.get("socketed_value_exalt") if isinstance(row, dict) else None
+        net_changed = False
+        if isinstance(cached, _ParsedListing):
+            if isinstance(raw_net, (int, float)) and not isinstance(raw_net, bool):
+                if cached.net_price_exalt is None or abs(cached.net_price_exalt - float(raw_net)) > 1e-9:
+                    net_changed = True
+            elif isinstance(raw_sock_val, (int, float)) and not isinstance(raw_sock_val, bool):
+                if cached.socketed_value_exalt is None or abs(cached.socketed_value_exalt - float(raw_sock_val)) > 1e-9:
+                    net_changed = True
+        if isinstance(cached, _ParsedListing) and not net_changed and abs(cached.price_exalt - price_exalt) <= 1e-9:
             if candidate.listing_id and cached.listing_id == candidate.listing_id:
                 continue
             if cached.identified != cand_identified or cached.skill != cand_skill or cached.sock != cand_sock:
@@ -163,10 +175,13 @@ def find_pareto_floor(
     instant_buyout_only: bool = True,
     mod_weights: dict[str, float] | None = None,
     now: datetime | None = None,
+    use_net_rune_price: bool = False,
 ) -> dict[str, Any]:
     """Find the lowest-priced comparable listing that dominates `candidate` within its structural bucket."""
     polarities = polarity_overrides or {}
     weights = mod_weights or {}
+    has_weights = bool(weights)
+    default_w = 0.25 if has_weights else 1.0
 
     cand_skill = int(candidate.granted_skill_level)
     cand_sock = int(candidate.socket_count)
@@ -201,6 +216,26 @@ def find_pareto_floor(
             "pareto_outlier_trimmed": False,
         }
 
+    # Fence troll-high listings (e.g., 99-divine asks in a ~100 ex bucket) via seller-deduped MAD cutoff.
+    dedup_comps = _dedup_by_seller(
+        sorted(bucket_comps, key=lambda c: _effective_price(c, use_net_rune_price))
+    )
+    if len(dedup_comps) >= 10:
+        log_prices = [
+            math.log(p)
+            for c in dedup_comps
+            if (p := _effective_price(c, use_net_rune_price)) > 0.0
+        ]
+        if len(log_prices) >= 10:
+            upper_cut = _build_mad_upper_cutoff(log_prices)
+            fenced = [
+                c
+                for c in bucket_comps
+                if (p := _effective_price(c, use_net_rune_price)) > 0.0 and math.log(p) <= upper_cut
+            ]
+            if fenced:
+                bucket_comps = fenced
+
     cand_mods = _build_cand_mods(candidate)
     if cand_mods:
         min_coverage = math.ceil(0.8 * len(cand_mods)) if (candidate.rarity == "rare" and len(cand_mods) >= 4) else len(cand_mods)
@@ -218,8 +253,8 @@ def find_pareto_floor(
             cand_u_num = 0.0
             comp_u_num = 0.0
             for h in shared:
-                raw_w = weights.get(h, 1.0)
-                w = float(raw_w) if isinstance(raw_w, (int, float)) and math.isfinite(raw_w) and raw_w >= 0.0 else 1.0
+                raw_w = weights.get(h, default_w)
+                w = float(raw_w) if isinstance(raw_w, (int, float)) and not isinstance(raw_w, bool) and math.isfinite(raw_w) and raw_w >= 0.0 else default_w
                 pol = polarities.get(h, "higher")
                 r_lo, r_hi = range_bounds[h]
                 cand_u_num += w * _norm_roll(float(candidate.mod_values[h]), r_lo, r_hi, pol)
@@ -237,10 +272,34 @@ def find_pareto_floor(
             continue
         coverage_eligible.append((comp, shared))
         is_dom = True
+        if has_weights:
+            shared_ws = {
+                h: (
+                    float(raw_w)
+                    if isinstance((raw_w := weights.get(h, 0.25)), (int, float))
+                    and not isinstance(raw_w, bool)
+                    and math.isfinite(raw_w)
+                    and raw_w >= 0.0
+                    else 0.25
+                )
+                for h in shared
+            }
+            has_non_filler = any(wv >= 0.15 for wv in shared_ws.values())
+        else:
+            shared_ws = {}
+            has_non_filler = False
+
         for h in shared:
+            if has_weights:
+                w = shared_ws[h]
+                if w < 0.15 and has_non_filler:
+                    continue
+                tol_frac = 0.07 if w < 0.25 else min(0.06, max(_TOLERANCE_FRAC, _TOLERANCE_FRAC / max(w, 0.33)))
+            else:
+                tol_frac = _TOLERANCE_FRAC
             cand_val = float(candidate.mod_values[h])
             comp_val = comp.mod_values[h]
-            tol = _TOLERANCE_FRAC * spans[h]
+            tol = tol_frac * spans[h]
             if polarities.get(h, "higher") == "lower":
                 if comp_val > cand_val + tol:
                     is_dom = False
@@ -254,9 +313,9 @@ def find_pareto_floor(
     def _select_and_floor(items: list[_ParsedListing]) -> tuple[list[_ParsedListing], float, bool]:
         recent = [c for c in items if _live_age_hours(c, now_ts) <= _RECENCY_HOURS]
         selected = recent if recent else items
-        selected.sort(key=lambda c: c.price_exalt)
+        selected.sort(key=lambda c: _effective_price(c, use_net_rune_price))
         selected = _dedup_by_seller(selected)
-        floor_val, trimmed = _robust_floor(selected)
+        floor_val, trimmed = _robust_floor(selected, use_net=use_net_rune_price)
         return selected, floor_val, trimmed
 
     if not dominating:
@@ -264,15 +323,16 @@ def find_pareto_floor(
             soft_matches = _find_soft_matches(coverage_eligible)
             if soft_matches:
                 selected_soft, floor_val, trimmed = _select_and_floor(soft_matches)
-                return {
-                    "bucket_key": bucket_key,
-                    "bucket_fallback": bucket_fallback,
-                    "pareto_floor_exalt": floor_val,
-                    "comparable_ids": [c.listing_id for c in selected_soft],
-                    "new_market_high_roll": True,
-                    "pareto_soft": True,
-                    "pareto_outlier_trimmed": trimmed,
-                }
+                if len(selected_soft) >= 2:
+                    return {
+                        "bucket_key": bucket_key,
+                        "bucket_fallback": bucket_fallback,
+                        "pareto_floor_exalt": floor_val,
+                        "comparable_ids": [c.listing_id for c in selected_soft],
+                        "new_market_high_roll": True,
+                        "pareto_soft": True,
+                        "pareto_outlier_trimmed": trimmed,
+                    }
         return {
             "bucket_key": bucket_key,
             "bucket_fallback": bucket_fallback,

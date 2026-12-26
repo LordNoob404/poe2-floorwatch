@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import pickle
 from datetime import datetime, timezone
@@ -18,6 +19,8 @@ from app.ml.quantile_model import (
     train_quantile_model,
 )
 from app.schemas import ExtractedItem, ModelDiagnostics, ScoredHit, WatchlistConfig
+
+logger = logging.getLogger(__name__)
 
 
 def _now_utc_iso() -> str:
@@ -70,8 +73,9 @@ class FloorScorer:
         self._bundles: dict[str, dict[str, Any] | None] = {}
 
     def _get_bundle(self, search_id: str) -> dict[str, Any] | None:
-        if search_id in self._bundles:
-            return self._bundles[search_id]
+        cached = self._bundles.get(search_id)
+        if cached is not None:
+            return cached
         artifact = model_artifact_path(self.models_dir, search_id)
         if not artifact.is_file() and len(search_id) <= 180:
             legacy = self.models_dir / f"{search_id}.pkl"
@@ -84,9 +88,8 @@ class FloorScorer:
                 if isinstance(bundle, dict) and ("model_q20" in bundle or "model" in bundle):
                     self._bundles[search_id] = bundle
                     return bundle
-            except Exception:
-                pass
-        self._bundles[search_id] = None
+            except Exception as exc:
+                logger.warning("Failed to load model bundle %s: %s", artifact, exc)
         return None
 
     def evict(self, search_id: str) -> None:
@@ -179,6 +182,11 @@ class FloorScorer:
                     extracted,
                     mod_weights,
                     polarity_overrides=config.polarity_overrides,
+                    negative_mod_hashes=(
+                        (bundle.get("drawback_mod_hashes") or bundle.get("negative_mod_warnings"))
+                        if bundle is not None
+                        else None
+                    ),
                 )
                 if mod_weights
                 else None
@@ -210,16 +218,21 @@ class FloorScorer:
         if fx_status != "ok" or listed_exalt is None:
             return ScoredHit(tier=0, bucket_key=bucket_key, **base_hit)
 
+        use_net = bool(config.use_net_rune_price)
+        eval_price = net_px if (use_net and net_px is not None and net_px > 0.0) else listed_exalt
         pareto = find_pareto_floor(
             extracted,
             active_listings,
             polarity_overrides=config.polarity_overrides,
             instant_buyout_only=instant_buyout_only,
             mod_weights=mod_weights,
+            use_net_rune_price=use_net,
         )
         pareto_floor: float | None = pareto["pareto_floor_exalt"]
         if bundle is not None:
-            model_floor, model_median, bucket_sigma = predict_model_details(bundle, extracted)
+            model_floor, model_median, bucket_sigma = predict_model_details(
+                bundle, extracted, socketed_value_exalt=sock_val
+            )
         else:
             model_floor, model_median, bucket_sigma = None, None, None
 
@@ -245,14 +258,14 @@ class FloorScorer:
         if (
             effective_floor is not None
             and effective_floor > 0.0
-            and listed_exalt > 0.0
+            and eval_price > 0.0
             and isinstance(sigma_for_snr, (int, float))
             and sigma_for_snr > 0.0
         ):
-            snr_sigma = math.log(effective_floor / listed_exalt) / float(sigma_for_snr)
+            snr_sigma = math.log(effective_floor / eval_price) / float(sigma_for_snr)
 
         if effective_floor is not None and effective_floor > 0.0:
-            abs_savings_exalt = effective_floor - listed_exalt
+            abs_savings_exalt = effective_floor - eval_price
             discount_pct = abs_savings_exalt / effective_floor
             t = config.tiers
 
@@ -288,6 +301,7 @@ class FloorScorer:
             # SNR noise guard for unanchored or noisy-bucket dual-mode alerts.
             pareto_anchored = (
                 pareto_floor is not None
+                and not pareto.get("pareto_soft", False)
                 and len(pareto["comparable_ids"]) >= 2
                 and (model_floor is None or pareto_floor <= model_floor * 1.5)
             )
@@ -303,6 +317,23 @@ class FloorScorer:
                 elif tier > 1:
                     tier = 1
 
+            # High-variance baseline fallback guard: without GBDT or strict Pareto anchor, demand stronger SNR for T2/T3.
+            if (
+                mode == "dual"
+                and not pareto_anchored
+                and bundle is not None
+                and not bundle.get("use_gbdt", True)
+                and sigma_for_snr is not None
+                and float(sigma_for_snr) >= 1.0
+                and (snr_sigma is None or snr_sigma < max(2.5, config.min_snr_sigma))
+                and tier > 1
+            ):
+                tier = 1
+
+            # Lone-comparable guard in pareto_only mode: never fire Tier 2/3 off a single listing.
+            if mode == "pareto_only" and len(pareto["comparable_ids"]) < 2 and tier > 1:
+                tier = 1
+
             # Layer B alert gating (never alters market floors).
             if config.alert_gate_mode == "require_desired_mins" and meets_mins is False:
                 tier = 0
@@ -311,15 +342,18 @@ class FloorScorer:
             ):
                 tier = 0
 
-        expected_profit_exalt = (model_median - listed_exalt) if model_median is not None else None
+        expected_profit_exalt = (model_median - eval_price) if model_median is not None else None
         exalt_per_10k_gold = (
             (abs_savings_exalt / (fee_gold / 10000.0))
             if abs_savings_exalt is not None and fee_gold is not None and fee_gold > 0
             else None
         )
+        # Gold-fee efficiency gate (only applies when fee_gold > 0).
+        if config.min_exalt_per_10k_gold > 0.0 and exalt_per_10k_gold is not None and exalt_per_10k_gold < config.min_exalt_per_10k_gold:
+            tier = 0
 
         deal_score: float | None = None
-        if effective_floor is not None and listed_exalt > 0.0:
+        if effective_floor is not None and eval_price > 0.0:
             disc = discount_pct or 0.0
             if disc <= 0.0 or (abs_savings_exalt is not None and abs_savings_exalt <= 0.0):
                 deal_score = 0.0

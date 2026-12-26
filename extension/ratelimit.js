@@ -206,6 +206,7 @@
         typeof options.minDelayMs === "number" && options.minDelayMs >= 0
           ? options.minDelayMs
           : MIN_DELAY_MS;
+      this._queue = Promise.resolve();
       this.reset();
     }
 
@@ -216,6 +217,11 @@
       this.consecutive429s = 0;
       this.lastDelayMs = 0;
       this.lastReason = "init";
+    }
+
+    resetRunCounters() {
+      this.total429s = 0;
+      this.consecutive429s = 0;
     }
 
     recordResponse(status, headers) {
@@ -252,20 +258,75 @@
       };
     }
 
-    async waitNext() {
-      const nowMs = this.now();
-      const floorWait =
-        this.lastRequestMs > 0 ? Math.max(0, this.minDelayMs - Math.max(0, nowMs - this.lastRequestMs)) : 0;
-      const scheduledWait = Math.max(0, this.nextAllowedMs - nowMs);
-      const waitMs = Math.max(floorWait, scheduledWait);
+    waitNext(options = {}) {
+      const isCancelled =
+        options && typeof options.isCancelled === "function" ? options.isCancelled : null;
 
-      if (waitMs > 0) {
-        await this.sleep(waitMs);
-      }
+      const sleepFor = async (ms) => {
+        if (ms <= 0) return true;
+        if (!isCancelled) {
+          await this.sleep(ms);
+          return true;
+        }
+        let remaining = ms;
+        while (remaining > 0) {
+          if (isCancelled()) return false;
+          const step = Math.min(100, remaining);
+          await this.sleep(step);
+          remaining = Math.max(0, remaining - step);
+        }
+        return !isCancelled();
+      };
 
-      this.lastRequestMs = this.now();
-      return waitMs;
+      const run = async () => {
+        if (isCancelled && isCancelled()) return 0;
+        let totalWaited = 0;
+        const nowMs = this.now();
+        let observedNext = this.nextAllowedMs;
+        const floorWait =
+          this.lastRequestMs > 0
+            ? Math.max(0, this.minDelayMs - Math.max(0, nowMs - this.lastRequestMs))
+            : 0;
+        const scheduledWait = Math.max(0, observedNext - nowMs);
+        const firstWait = Math.max(floorWait, scheduledWait);
+
+        if (firstWait > 0) {
+          if (!(await sleepFor(firstWait))) return 0;
+          totalWaited += firstWait;
+        }
+
+        // Honor any penalty recorded by an in-flight response while this waiter slept.
+        while (this.nextAllowedMs > observedNext) {
+          const extra = Math.max(0, this.nextAllowedMs - Math.max(this.now(), observedNext));
+          observedNext = this.nextAllowedMs;
+          if (extra > 0) {
+            if (!(await sleepFor(extra))) return 0;
+            totalWaited += extra;
+          }
+        }
+
+        if (isCancelled && isCancelled()) return 0;
+        this.lastRequestMs = this.now();
+        return totalWaited;
+      };
+
+      const next = this._queue.then(run, run);
+      this._queue = next.catch(() => {});
+      return next;
     }
+  }
+
+  let sharedPacer = null;
+
+  function getSharedPacer() {
+    if (!sharedPacer) {
+      sharedPacer = new RateLimitPacer();
+    }
+    return sharedPacer;
+  }
+
+  function resetSharedPacer() {
+    sharedPacer = null;
   }
 
   const api = {
@@ -275,6 +336,8 @@
     parseRateLimitHeaders,
     computeDelayMs,
     RateLimitPacer,
+    getSharedPacer,
+    resetSharedPacer,
   };
 
   root.FloorWatchRateLimit = api;

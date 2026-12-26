@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from app.db.maintenance import backup_sqlite_db, needs_schema_migration
 from app.features.corruption import compute_item_group, is_shared_item_group
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parents[2] / "data" / "floorwatch.db"
@@ -37,7 +38,8 @@ CREATE TABLE IF NOT EXISTS watchlists (
     last_bootstrapped_at TEXT,
     listing_count INTEGER NOT NULL DEFAULT 0,
     item_name TEXT,
-    item_group TEXT
+    item_group TEXT,
+    search_query_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS fx_rates (
@@ -174,6 +176,12 @@ CREATE TABLE IF NOT EXISTS watchlist_suggestions (
 
 CREATE INDEX IF NOT EXISTS idx_suggestions_status
     ON watchlist_suggestions (status, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -206,7 +214,7 @@ def get_connection(db_path: Path | str = DEFAULT_DB_PATH) -> Iterator[sqlite3.Co
 def _migrate_db(conn: sqlite3.Connection) -> None:
     """Idempotently add pooling/V2 columns, indexes, and backfill existing rows."""
     wl_cols = {r["name"] for r in conn.execute("PRAGMA table_info(watchlists)").fetchall()}
-    for col_name, col_type in (("item_name", "TEXT"), ("item_group", "TEXT")):
+    for col_name, col_type in (("item_name", "TEXT"), ("item_group", "TEXT"), ("search_query_json", "TEXT")):
         if col_name not in wl_cols:
             conn.execute(f"ALTER TABLE watchlists ADD COLUMN {col_name} {col_type}")
 
@@ -307,7 +315,12 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> Path:
     """Idempotently initialize the SQLite schema and WAL mode."""
     path = Path(db_path)
     with _INIT_LOCK:
+        existed_nonempty = path.exists() and path.stat().st_size > 0
         with get_connection(path) as conn:
+            if existed_nonempty and needs_schema_migration(
+                conn, listing_v2_columns=_LISTING_V2_COLUMNS
+            ):
+                backup_sqlite_db(path, keep_last=3)
             conn.executescript(SCHEMA_SQL)
             _migrate_db(conn)
     return path

@@ -44,6 +44,24 @@ def _clip_prob(p: float) -> float:
     return p
 
 
+def _has_vaal_oob(extracted: ExtractedItem, explicit_hashes: list[str]) -> bool:
+    if not extracted.corrupted:
+        return False
+    for h in explicit_hashes:
+        if h not in extracted.mod_values:
+            continue
+        rb = extracted.mod_bounds.get(h)
+        if rb is None or len(rb) != 2:
+            continue
+        lo, hi = float(rb[0]), float(rb[1])
+        if lo > hi:
+            lo, hi = hi, lo
+        vv = float(extracted.mod_values[h])
+        if math.isfinite(vv) and (vv < lo - 1e-9 or vv > hi + 1e-9):
+            return True
+    return False
+
+
 def _exact_discrete_tail_pct(
     items: list[tuple[float, float, float, str, float]],
 ) -> float | None:
@@ -55,45 +73,42 @@ def _exact_discrete_tail_pct(
     if not (1 <= len(items) <= _MAX_DP_MODS):
         return None
 
-    pmf = np.array([1.0], dtype=np.float64)
-    cand_score = 0
-    has_positive_weight = False
-
+    active: list[tuple[float, int, int, str, float, int]] = []
+    sum_max_raw = 0.0
     for v, a, b, polarity, weight in items:
         if abs(a - round(a)) >= 1e-6 or abs(b - round(b)) >= 1e-6:
             return None
-        a_i = int(round(a))
-        b_i = int(round(b))
+        a_i, b_i = int(round(a)), int(round(b))
         if a_i > b_i:
             a_i, b_i = b_i, a_i
         span = b_i - a_i
         if not (1 <= span <= _MAX_DP_SPAN):
             return None
-
         w = float(weight)
-        if not math.isfinite(w) or w < 0.0:
-            w = 0.0
-        if w > 0.0:
-            has_positive_weight = True
-        else:
+        if not math.isfinite(w) or w <= 0.0:
             continue
-
         n_vals = span + 1
+        active.append((v, a_i, b_i, polarity, w, n_vals))
+        sum_max_raw += w * math.log(float(n_vals))
+
+    if not active:
+        return None
+
+    score_scale = min(1000.0, max(100.0, (_MAX_DP_PMF_LEN - 200) / max(sum_max_raw, 1e-6)))
+    pmf = np.array([1.0], dtype=np.float64)
+    cand_score = 0
+
+    for v, a_i, b_i, polarity, w, n_vals in active:
         raw_rank = int(round(v - a_i)) if polarity == "lower" else int(round(b_i - v))
         rank = max(0, min(n_vals - 1, raw_rank))
-
         ks = np.arange(n_vals, dtype=np.float64)
-        scores = np.rint(-100.0 * w * np.log((ks + 1.0) / float(n_vals))).astype(np.int64)
-        scores = np.maximum(scores, 0)
-
+        scores = np.maximum(np.rint(-score_scale * w * np.log((ks + 1.0) / float(n_vals))).astype(np.int64), 0)
         cand_score += int(scores[rank])
         mod_pmf = np.bincount(scores).astype(np.float64) / float(n_vals)
         if len(pmf) + len(mod_pmf) - 1 > _MAX_DP_PMF_LEN:
             return None
         pmf = np.convolve(pmf, mod_pmf)
 
-    if not has_positive_weight:
-        return None
     if cand_score >= len(pmf):
         return 0.0
     return float(np.clip(np.sum(pmf[cand_score:]) * 100.0, 0.0, 100.0))
@@ -135,28 +150,15 @@ def compute_weighted_roll_percentile(
     extracted: ExtractedItem,
     mod_weights: dict[str, float] | None,
     polarity_overrides: dict[str, Literal["higher", "lower"]] | None = None,
+    negative_mod_hashes: list[str] | set[str] | None = None,
 ) -> float | None:
     """Compute value-weighted joint roll upper-tail percentile (%) using Spearman mod weights."""
     if not mod_weights:
         return None
     polarities = polarity_overrides or {}
+    neg_set = set(negative_mod_hashes) if negative_mod_hashes else set()
     explicit_hashes = extracted.explicit_stat_hashes or list(extracted.mod_values.keys())
-
-    has_vaal_oob = False
-    if extracted.corrupted:
-        for h in explicit_hashes:
-            if h not in extracted.mod_values:
-                continue
-            rb = extracted.mod_bounds.get(h)
-            if rb is None or len(rb) != 2:
-                continue
-            lo, hi = (float(rb[0]), float(rb[1])) if float(rb[0]) <= float(rb[1]) else (float(rb[1]), float(rb[0]))
-            if hi <= lo:
-                continue
-            vv = float(extracted.mod_values[h])
-            if vv < lo - 1e-9 or vv > hi + 1e-9:
-                has_vaal_oob = True
-                break
+    has_vaal_oob = _has_vaal_oob(extracted, explicit_hashes)
 
     dp_items: list[tuple[float, float, float, str, float]] = []
     for h in explicit_hashes:
@@ -165,17 +167,24 @@ def compute_weighted_roll_percentile(
         raw_bounds = extracted.mod_bounds.get(h)
         if raw_bounds is None or len(raw_bounds) != 2:
             continue
-        a = float(raw_bounds[0])
-        b = float(raw_bounds[1])
+        a, b = float(raw_bounds[0]), float(raw_bounds[1])
         if a > b:
             a, b = b, a
-        if b <= a:
-            continue
         v = float(extracted.mod_values[h])
-        eff_a, eff_b = effective_vaal_bounds(a, b, v) if has_vaal_oob else (a, b)
+        if b <= a:
+            if not (has_vaal_oob and abs(v - a) > 1e-9):
+                continue
+            eff_a, eff_b = effective_vaal_bounds(a, b, v)
+            if eff_b <= eff_a:
+                continue
+        else:
+            eff_a, eff_b = effective_vaal_bounds(a, b, v) if has_vaal_oob else (a, b)
         polarity = polarities.get(h, "higher")
-        raw_w = mod_weights.get(h, 1.0)
-        w = float(raw_w) if isinstance(raw_w, (int, float)) and not isinstance(raw_w, bool) else 1.0
+        if h in neg_set and h not in polarities:
+            w = 0.0
+        else:
+            raw_w = mod_weights.get(h, 0.25)
+            w = float(raw_w) if isinstance(raw_w, (int, float)) and not isinstance(raw_w, bool) else 0.25
         dp_items.append((v, eff_a, eff_b, polarity, w))
 
     if not dp_items:
@@ -234,21 +243,7 @@ def compute_roll_percentiles(
     emp_ps: list[float] = []
     summaries: list[ModRollSummary] = []
 
-    has_vaal_oob = False
-    if extracted.corrupted:
-        for h in explicit_hashes:
-            if h not in extracted.mod_values:
-                continue
-            rb = extracted.mod_bounds.get(h)
-            if rb is None or len(rb) != 2:
-                continue
-            lo, hi = (float(rb[0]), float(rb[1])) if float(rb[0]) <= float(rb[1]) else (float(rb[1]), float(rb[0]))
-            if hi <= lo:
-                continue
-            vv = float(extracted.mod_values[h])
-            if vv < lo - 1e-9 or vv > hi + 1e-9:
-                has_vaal_oob = True
-                break
+    has_vaal_oob = _has_vaal_oob(extracted, explicit_hashes)
 
     for h in explicit_hashes:
         if h not in extracted.mod_values:
@@ -262,17 +257,19 @@ def compute_roll_percentiles(
         top_pct: float | None = None
 
         if raw_bounds is not None and len(raw_bounds) == 2:
-            a = float(raw_bounds[0])
-            b = float(raw_bounds[1])
+            a, b = float(raw_bounds[0]), float(raw_bounds[1])
             if a > b:
                 a, b = b, a
             mod_range = [a, b]
-            if b > a:
+            eff_a, eff_b = (a, b)
+            include_exact = b > a
+            if include_exact:
                 eff_a, eff_b = effective_vaal_bounds(a, b, v) if has_vaal_oob else (a, b)
-                if polarity == "lower":
-                    p_i = (v - eff_a + 1.0) / (eff_b - eff_a + 1.0)
-                else:
-                    p_i = (eff_b - v + 1.0) / (eff_b - eff_a + 1.0)
+            elif has_vaal_oob and abs(v - a) > 1e-9:
+                eff_a, eff_b = effective_vaal_bounds(a, b, v)
+                include_exact = eff_b > eff_a
+            if include_exact:
+                p_i = (v - eff_a + 1.0) / (eff_b - eff_a + 1.0) if polarity == "lower" else (eff_b - v + 1.0) / (eff_b - eff_a + 1.0)
                 p_i = _clip_prob(p_i)
                 exact_items.append((v, eff_a, eff_b, polarity, 1.0))
                 top_pct = round(p_i * 100.0, 2)

@@ -1,8 +1,9 @@
 import { showToast } from "./api.js";
 import { initDiagnostics, loadDiagnostics } from "./diagnostics.js";
-import { loadEvents } from "./feed.js";
+import { loadEvents, syncLeagueFilterOptions } from "./feed.js";
 import { loadAlertStatus, loadFx, refreshFx, testAlert, toggleMute } from "./fx_audio.js";
 import { initImportModal, openImportModal } from "./import_modal.js";
+import { initItemPicker, openItemPicker } from "./item_picker.js";
 import { refreshMarketData } from "./market_prior.js";
 import { connectStream } from "./sse.js";
 import { saveBrowserAlertsPref, state } from "./state.js";
@@ -52,9 +53,16 @@ export function bindControls() {
     testAlert(3);
   });
   document.getElementById("btn-mute").addEventListener("click", toggleMute);
-  document.getElementById("btn-reload-watchlists").addEventListener("click", loadWatchlists);
+  document.getElementById("btn-reload-watchlists").addEventListener("click", async function () {
+    await loadWatchlists();
+    if (syncLeagueFilterOptions()) {
+      loadEvents();
+    }
+  });
   const refreshMarketBtn = document.getElementById("btn-refresh-market");
   if (refreshMarketBtn) refreshMarketBtn.addEventListener("click", () => refreshMarketData(refreshMarketBtn));
+  const openPickerBtn = document.getElementById("btn-open-picker");
+  if (openPickerBtn) openPickerBtn.addEventListener("click", openItemPicker);
   const openImportBtn = document.getElementById("btn-open-import");
   if (openImportBtn) openImportBtn.addEventListener("click", openImportModal);
 
@@ -76,17 +84,36 @@ export function bindControls() {
     });
   }
 
-  document.getElementById("filter-watchlist").addEventListener("change", function (ev) {
-    const val = ev.target.value || "";
-    if (val.startsWith("item:")) {
-      state.filterItemName = val.slice(5);
-      state.filterSearchId = "";
-    } else {
-      state.filterItemName = "";
-      state.filterSearchId = val;
+  const leagueSelect = document.getElementById("filter-league");
+  if (leagueSelect) {
+    leagueSelect.addEventListener("change", function (ev) {
+      state.filterLeague = ev.target.value || "";
+      loadEvents();
+    });
+  }
+
+  const watchlistSelect = document.getElementById("filter-watchlist");
+  if (watchlistSelect) {
+    watchlistSelect.addEventListener("change", function (ev) {
+      const val = ev.target.value || "";
+      if (val.startsWith("item:")) {
+        state.filterItemName = val.slice(5);
+        state.filterSearchId = "";
+      } else {
+        state.filterItemName = "";
+        state.filterSearchId = val;
+      }
+      loadEvents();
+    });
+    if (typeof MutationObserver !== "undefined") {
+      const wlObserver = new MutationObserver(function () {
+        if (syncLeagueFilterOptions()) {
+          loadEvents();
+        }
+      });
+      wlObserver.observe(watchlistSelect, { childList: true });
     }
-    loadEvents();
-  });
+  }
 
   const tierGroup = document.getElementById("filter-tier-group");
   tierGroup.addEventListener("click", function (ev) {
@@ -106,7 +133,9 @@ export function bindControls() {
 export async function init() {
   bindControls();
   initImportModal();
+  initItemPicker();
   await Promise.all([loadFx(), loadAlertStatus(), loadWatchlists(), loadEvents(), initSuggestions(), initDiagnostics()]);
+  syncLeagueFilterOptions();
   connectStream();
 }
 

@@ -23,6 +23,7 @@ export const state = {
   events: [],
   filterSearchId: "",
   filterItemName: "",
+  filterLeague: "",
   filterMinTier: 0,
   expandedKeys: new Set(),
   expandedBucketIds: new Set(),

@@ -104,3 +104,24 @@ export async function apiJson(url, options) {
   }
   return resp.json();
 }
+
+export function buildEventsQuery(filters) {
+  const f = filters || {};
+  const params = new URLSearchParams();
+  if (f.itemName) {
+    params.set("item_name", f.itemName);
+  } else if (f.searchId) {
+    params.set("search_id", f.searchId);
+  }
+  const league = f.league ? String(f.league).trim() : "";
+  if (league) {
+    params.set("league", league);
+  }
+  params.set("min_tier", String(f.minTier ?? 0));
+  params.set("limit", String(f.limit ?? 100));
+  return params.toString();
+}
+
+export async function fetchEvents(filters) {
+  return apiJson("/api/events?" + buildEventsQuery(filters));
+}

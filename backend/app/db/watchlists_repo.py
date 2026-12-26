@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from pathlib import Path
 from typing import Any
 
+from app.db.maintenance import gc_orphan_model_artifacts, prune_model_snapshots
 from app.db.repo_base import (
     _WATCHLIST_SELECT,
     _parse_json_dict,
@@ -14,6 +16,7 @@ from app.db.repo_base import (
 )
 from app.db.sold_repo import _compute_bucket_sales_velocity_conn
 from app.features.corruption import is_shared_item_group
+from app.features.query_decoder import decode_search_query
 from app.schemas import (
     ModelDiagnostics,
     WatchlistConfig,
@@ -82,17 +85,21 @@ class WatchlistsRepoMixin:
         listing_count: int | None = None,
         item_name: str | None = None,
         item_group: str | None = None,
+        search_query_json: str | None = None,
     ) -> WatchlistSummary:
         now = _utc_now_iso()
         config_json = (config or WatchlistConfig()).model_dump_json()
+        if search_query_json is None:
+            _, _dec = decode_search_query(search_id, search_url)
+            search_query_json = _dec.model_dump_json() if _dec is not None else None
         with self._lock, self._tx() as conn:
             conn.execute(
                 """
                 INSERT INTO watchlists (
                     search_id, label, league, search_url, instant_buyout_only,
                     config_json, created_at, last_bootstrapped_at, listing_count,
-                    item_name, item_group
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    item_name, item_group, search_query_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(search_id) DO UPDATE SET
                     label = excluded.label,
                     league = excluded.league,
@@ -107,7 +114,8 @@ class WatchlistsRepoMixin:
                     ),
                     listing_count = COALESCE(?, watchlists.listing_count),
                     item_name = COALESCE(excluded.item_name, watchlists.item_name),
-                    item_group = COALESCE(excluded.item_group, watchlists.item_group)
+                    item_group = COALESCE(excluded.item_group, watchlists.item_group),
+                    search_query_json = COALESCE(excluded.search_query_json, watchlists.search_query_json)
                 """,
                 (
                     search_id,
@@ -121,6 +129,7 @@ class WatchlistsRepoMixin:
                     listing_count if listing_count is not None else 0,
                     item_name,
                     item_group,
+                    search_query_json,
                     1 if config is not None else 0,
                     listing_count,
                 ),
@@ -260,6 +269,8 @@ class WatchlistsRepoMixin:
                 config.focus_training_on_desired = bool(patch.focus_training_on_desired)
             if patch.use_net_rune_price is not None:
                 config.use_net_rune_price = bool(patch.use_net_rune_price)
+            if patch.min_exalt_per_10k_gold is not None:
+                config.min_exalt_per_10k_gold = float(patch.min_exalt_per_10k_gold)
 
             new_label = patch.label if patch.label is not None else existing["label"]
             new_buyout = (
@@ -339,7 +350,16 @@ class WatchlistsRepoMixin:
                     diagnostics.artifact_path,
                 ),
             )
+            prune_model_snapshots(conn, keep_per_watchlist=5)
             return int(cur.lastrowid or 0)
+
+    def prune_model_snapshots(self, keep_per_watchlist: int = 5) -> int:
+        with self._lock, self._tx() as conn:
+            return prune_model_snapshots(conn, keep_per_watchlist=keep_per_watchlist)
+
+    def gc_orphan_artifacts(self, models_dir: Path | str) -> int:
+        with self._lock, self._tx() as conn:
+            return gc_orphan_model_artifacts(conn, models_dir)
 
     def get_latest_model_snapshot(self, search_id: str) -> dict[str, Any] | None:
         with self._lock, self._tx() as conn:

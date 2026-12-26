@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio, csv, io, math
+import asyncio, csv, hashlib, io, math, re
 from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
@@ -12,10 +12,13 @@ from app.api.common import (
     _call_scorer_train, _dominant_item_group, _extract_valid_deduped,
     _get_active_cache, _parse_utc_iso, _utc_now_iso,
 )
+from app.api.fx_sync import apply_listing_rune_prices
 from app.api.watchlists_api import (
     _load_pool_or_single_listings, _maybe_generate_suggestions, _sync_pool_snapshots_and_cache,
 )
 from app.features.corruption import compute_item_group, is_shared_item_group, pool_model_key
+from app.features.direct_url import _encode_trade_url
+from app.market.rune_valuer import RUNE_CATEGORIES
 from app.market.service import MarketService
 from app.schemas import ExtractedItem
 from app.schemas_v2 import (
@@ -25,11 +28,95 @@ from app.schemas_v2 import (
 
 router = APIRouter()
 MAX_IMPORT_ROWS = 1000
+_SMALL_WORDS = frozenset({"of", "the", "and", "in", "to", "for", "on", "at", "by", "from"})
+_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:'[A-Za-z0-9]+)?")
 
 
 class MarketRefreshRequest(BaseModel):
     league: str | None = None
     force: bool = False
+
+
+class PriceBandLink(BaseModel):
+    label: str
+    currency: str
+    min: float | None = None
+    max: float | None = None
+    trade_url: str
+
+
+class MarketPickerItem(BaseModel):
+    item_key: str
+    display_name: str
+    category: str
+    source: str
+    primary_exalt: float | None = None
+    volume_exalt: float | None = None
+    listing_count: int | None = None
+    trend_7d_pct: float | None = None
+    trade_url: str
+    price_bands: list[PriceBandLink] = []
+
+
+def _synthesize_listing_id(item: NormalizedImportItem) -> str:
+    sorted_mods = ",".join(f"{k}={float(v)}" for k, v in sorted((item.mods or {}).items()))
+    raw = (
+        f"{item.item_name.strip()}|{item.base_type.strip()}|{float(item.price_amount)}|"
+        f"{item.price_currency.strip()}|{int(item.corrupted)}|{int(item.socket_count)}|"
+        f"{int(item.ilvl)}|{(item.indexed_at or '').strip()}|{(item.account_name or '').strip()}|{sorted_mods}"
+    )
+    return "imp_" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+
+
+def _format_display_name(item_key: str, meta_name: str | None = None) -> str:
+    if meta_name and meta_name.strip():
+        return meta_name.strip()
+    idx = 0
+
+    def _cap(match: re.Match[str]) -> str:
+        nonlocal idx
+        w = match.group(0)
+        low = w.lower()
+        out = low if (idx > 0 and low in _SMALL_WORDS) else (low[0].upper() + low[1:])
+        idx += 1
+        return out
+
+    return _WORD_RE.sub(_cap, item_key.strip())
+
+
+def _build_price_bands(
+    league: str, display_name: str, primary_exalt: float | None, divine_rate: float | None,
+) -> list[PriceBandLink]:
+    if primary_exalt is None or not math.isfinite(primary_exalt) or primary_exalt <= 0.0:
+        return []
+    use_divine = divine_rate is not None and math.isfinite(divine_rate) and divine_rate > 0.0 and primary_exalt >= divine_rate * 1.5
+    if use_divine:
+        slug, unit, anchor = "divine", "div", primary_exalt / float(divine_rate)
+        lo, hi = round(0.85 * anchor, 1), round(1.35 * anchor, 1)
+    else:
+        slug, unit = "exalted", "ex"
+        lo, hi = float(max(1, round(0.85 * primary_exalt))), float(max(1, round(1.35 * primary_exalt)))
+    fmt = (lambda v: str(int(v)) if v.is_integer() else f"{v:.1f}")
+    specs = (
+        (f"Low (≤{fmt(lo)} {unit})", None, lo),
+        (f"Mid ({fmt(lo)}–{fmt(hi)} {unit})", lo, hi),
+        (f"High (≥{fmt(hi)} {unit})", hi, None),
+    )
+    bands: list[PriceBandLink] = []
+    for label, b_min, b_max in specs:
+        price_filter: dict[str, Any] = {"option": slug}
+        if b_min is not None:
+            price_filter["min"] = int(b_min) if b_min.is_integer() else b_min
+        if b_max is not None:
+            price_filter["max"] = int(b_max) if b_max.is_integer() else b_max
+        query = {
+            "status": {"option": "securable"},
+            "name": display_name,
+            "filters": {"trade_filters": {"filters": {"price": price_filter}}},
+        }
+        url = _encode_trade_url("https://www.pathofexile.com", False, league, query)
+        bands.append(PriceBandLink(label=label, currency=slug, min=b_min, max=b_max, trade_url=url))
+    return bands
 
 
 def _get_market(request: Request) -> MarketService:
@@ -133,11 +220,16 @@ def _parse_import_pairs(req: ListingImportRequest, extractor: Any, now_iso: str)
     seen: set[str] = set()
     pairs = []
     for item in candidates:
-        lid = (item.listing_id or "").strip()
-        if not lid or lid in seen or not item.item_name.strip() or not _valid_pos_price(item.price_amount, item.price_currency):
+        if not item.item_name.strip() or not _valid_pos_price(item.price_amount, item.price_currency):
+            skipped += 1
+            continue
+        lid = (item.listing_id or "").strip() or _synthesize_listing_id(item)
+        if lid in seen:
             skipped += 1
             continue
         seen.add(lid)
+        if not (item.listing_id or "").strip():
+            item = item.model_copy(update={"listing_id": lid})
         pairs.append(_build_synthetic_item(item, now_iso))
     return pairs, skipped
 
@@ -157,6 +249,47 @@ async def market_priors(request: Request, league: str | None = Query(default=Non
     return _get_market(request).list_priors(_resolve_league(request, league), item_name=item_name or None)
 
 
+@router.get("/market/picker", response_model=list[MarketPickerItem])
+async def market_picker(
+    request: Request,
+    league: str | None = Query(default=None),
+    q: str = Query(default=""),
+    limit: int = Query(default=30, ge=1, le=100),
+) -> list[MarketPickerItem]:
+    resolved = _resolve_league(request, league)
+    market = _get_market(request)
+    repo = request.app.state.repo
+    meta_names: dict[str, str] = {}
+    if hasattr(repo, "get_market_priors"):
+        for raw in repo.get_market_priors(resolved, source="poe.ninja"):
+            m = raw.get("meta")
+            if isinstance(m, dict) and m.get("name"):
+                meta_names[str(raw.get("item_key") or "").strip().lower()] = str(m["name"]).strip()
+    fx = getattr(request.app.state, "fx", None)
+    snap = fx.get_snapshot(resolved) if fx is not None else None
+    divine_rate = snap.rates.get("divine") if (snap and snap.rates) else None
+    q_norm = q.strip().lower()
+    priors = [
+        p for p in market.list_priors(resolved)
+        if "poe.ninja" in (p.source or "").lower()
+        and p.category not in RUNE_CATEGORIES
+        and (not q_norm or q_norm in p.item_key.lower())
+    ]
+    priors.sort(key=lambda p: (p.volume_exalt or 0.0, p.primary_exalt or 0.0), reverse=True)
+    items: list[MarketPickerItem] = []
+    for p in priors[:limit]:
+        display_name = _format_display_name(p.item_key, meta_names.get(p.item_key.lower()))
+        base_query = {"status": {"option": "securable"}, "name": display_name}
+        trade_url = _encode_trade_url("https://www.pathofexile.com", False, resolved, base_query)
+        bands = _build_price_bands(resolved, display_name, p.primary_exalt, divine_rate)
+        items.append(MarketPickerItem(
+            item_key=p.item_key, display_name=display_name, category=p.category, source=p.source,
+            primary_exalt=p.primary_exalt, volume_exalt=p.volume_exalt, listing_count=p.listing_count,
+            trend_7d_pct=p.trend_7d_pct, trade_url=trade_url, price_bands=bands,
+        ))
+    return items
+
+
 @router.get("/market/rune-value", response_model=RuneValuationResponse)
 async def market_rune_value(request: Request, league: str | None = Query(default=None), rune_name: str = Query(..., min_length=1)) -> RuneValuationResponse:
     resolved = _resolve_league(request, league)
@@ -172,14 +305,17 @@ async def import_listings(req: ListingImportRequest, request: Request) -> Listin
     pairs, skipped = _parse_import_pairs(req, extractor, now_iso)
     rows: list[dict[str, Any]] = []
     quarantined = 0
+    rune_valuer = getattr(request.app.state, "rune_valuer", None)
     for entry, ext in pairs:
         ig, disp = compute_item_group(ext.item_name, ext.base_type, ext.rarity, ext.identified, req.search_id)
         price_exalt, fx_status = fx.normalize(req.league, ext.price_amount, ext.price_currency)
+        sock_val, net_px = apply_listing_rune_prices(ext, rune_valuer, req.league, price_exalt)
         quarantined += int(fx_status == "quarantined")
         rows.append({
             "listing_id": ext.listing_id, "league": req.league, "item_name": disp, "item_group": ig,
             "indexed_at": ext.indexed_at, "last_seen_at": now_iso, "price_amount": ext.price_amount,
             "price_currency": ext.price_currency, "price_exalt": price_exalt, "fx_status": fx_status,
+            "socketed_value_exalt": sock_val, "net_price_exalt": net_px,
             "has_buyout_fee": ext.has_buyout_fee, "source": "import", "features": ext.model_dump(), "raw": entry,
         })
     if not rows:

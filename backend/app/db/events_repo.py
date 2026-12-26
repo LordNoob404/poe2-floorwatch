@@ -183,15 +183,22 @@ class EventsRepoMixin:
         min_tier: int = 0,
         limit: int = 100,
         item_name: str | None = None,
+        league: str | None = None,
     ) -> list[ScoredHit]:
-        clauses = ["tier >= ?"]
+        clauses = ["le.tier >= ?"]
         params: list[Any] = [int(min_tier)]
         if search_id:
-            clauses.append("search_id = ?")
+            clauses.append("le.search_id = ?")
             params.append(search_id)
         if item_name:
-            clauses.append("LOWER(item_name) = LOWER(?)")
+            clauses.append("LOWER(le.item_name) = LOWER(?)")
             params.append(item_name.strip())
+        join_sql = ""
+        league_clean = league.strip() if isinstance(league, str) else ""
+        if league_clean:
+            join_sql = "INNER JOIN watchlists w ON w.search_id = le.search_id"
+            clauses.append("LOWER(w.league) = LOWER(?)")
+            params.append(league_clean)
         lim = max(1, int(limit))
         dedupe_cross_search = not bool(search_id)
         fetch_limit = max(lim * 3, lim) if dedupe_cross_search else lim
@@ -199,14 +206,15 @@ class EventsRepoMixin:
 
         query = f"""
             SELECT
-                id, search_id, listing_id, item_name, received_at,
-                price_amount, price_currency, listed_exalt,
-                pareto_floor_exalt, model_floor_exalt, effective_floor_exalt,
-                discount_pct, abs_savings_exalt, roll_top_pct,
-                tier, alert_dispatched, explanation_json
-            FROM live_events
+                le.id, le.search_id, le.listing_id, le.item_name, le.received_at,
+                le.price_amount, le.price_currency, le.listed_exalt,
+                le.pareto_floor_exalt, le.model_floor_exalt, le.effective_floor_exalt,
+                le.discount_pct, le.abs_savings_exalt, le.roll_top_pct,
+                le.tier, le.alert_dispatched, le.explanation_json
+            FROM live_events le
+            {join_sql}
             WHERE {' AND '.join(clauses)}
-            ORDER BY id DESC
+            ORDER BY le.id DESC
             LIMIT ?
         """
         with self._lock, self._tx() as conn:

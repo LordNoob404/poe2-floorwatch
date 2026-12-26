@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Awaitable
 from pathlib import Path
 from typing import Any, Callable
 
@@ -42,6 +44,37 @@ def _fmt_pct(value: float | None) -> str:
     return f"{value * 100.0:.1f}%"
 
 
+def _parse_retry_after(
+    response: httpx.Response,
+    default_delay: float,
+    max_delay: float,
+) -> float:
+    """Extract a retry delay in seconds from Discord 429 JSON or Retry-After header."""
+    delay: float | None = None
+    try:
+        body = response.json()
+        if isinstance(body, dict) and body.get("retry_after") is not None:
+            candidate = float(body["retry_after"])
+            if math.isfinite(candidate):
+                delay = candidate
+    except (TypeError, ValueError):
+        delay = None
+
+    if delay is None:
+        header = response.headers.get("Retry-After")
+        if header is not None:
+            try:
+                candidate = float(header.strip())
+                if math.isfinite(candidate):
+                    delay = candidate
+            except (TypeError, ValueError):
+                delay = None
+
+    if delay is None:
+        delay = default_delay
+    return max(0.2, min(max_delay, delay))
+
+
 class AlertDispatcher(AlertDispatcherProtocol):
     """Dispatches local WAV chime alerts and optional Discord webhook embeds."""
 
@@ -52,6 +85,9 @@ class AlertDispatcher(AlertDispatcherProtocol):
         audio_player: Callable[[Path, int], Any] | None = None,
         http_client: httpx.AsyncClient | None = None,
         muted: bool = False,
+        max_retries: int = 3,
+        max_retry_delay: float = 30.0,
+        retry_sleep: Callable[[float], Awaitable[Any]] | None = None,
     ) -> None:
         self.sounds_dir: Path | None = Path(sounds_dir) if sounds_dir is not None else None
         raw_webhook = os.getenv("DISCORD_WEBHOOK_URL") if webhook_url is None else webhook_url
@@ -63,6 +99,11 @@ class AlertDispatcher(AlertDispatcherProtocol):
         self._owns_client: bool = http_client is None
         self._bg_tasks: set[asyncio.Task[Any]] = set()
         self._muted = bool(muted)
+        self._max_retries = max(0, int(max_retries))
+        self._max_retry_delay = max(0.2, float(max_retry_delay))
+        self._retry_sleep: Callable[[float], Awaitable[Any]] = (
+            retry_sleep if retry_sleep is not None else asyncio.sleep
+        )
         self.sound_paths: dict[int, Path] = ensure_sounds(self.sounds_dir)
 
     def _play_sound(self, tier: int) -> Path:
@@ -222,18 +263,79 @@ class AlertDispatcher(AlertDispatcherProtocol):
         if not self.webhook_url:
             return False
 
-        try:
-            client = self._get_http_client()
-            response = await client.post(
-                self.webhook_url,
-                json=payload,
-                timeout=5.0,
+        client = self._get_http_client()
+        max_attempts = self._max_retries + 1
+        for attempt in range(max_attempts):
+            backoff = min(self._max_retry_delay, 0.5 * (2**attempt))
+            try:
+                response = await client.post(
+                    self.webhook_url,
+                    json=payload,
+                    timeout=5.0,
+                )
+            except httpx.TransportError as exc:
+                err_name = type(exc).__name__
+                if attempt >= self._max_retries:
+                    logger.warning(
+                        "Discord webhook delivery failed after %d attempt(s) (%s)",
+                        attempt + 1,
+                        err_name,
+                    )
+                    return False
+                logger.warning(
+                    "Discord webhook transport error (%s) on attempt %d/%d; retrying in %.2fs",
+                    err_name,
+                    attempt + 1,
+                    max_attempts,
+                    backoff,
+                )
+                await self._retry_sleep(backoff)
+                continue
+            except Exception as exc:
+                logger.warning(
+                    "Discord webhook delivery aborted (%s) on attempt %d/%d",
+                    type(exc).__name__,
+                    attempt + 1,
+                    max_attempts,
+                )
+                return False
+
+            status = response.status_code
+            if 200 <= status < 300:
+                return True
+
+            if status == 429 or status >= 500:
+                if attempt >= self._max_retries:
+                    logger.warning(
+                        "Discord webhook delivery failed with HTTP %d after %d attempt(s)",
+                        status,
+                        attempt + 1,
+                    )
+                    return False
+                delay = (
+                    _parse_retry_after(response, backoff, self._max_retry_delay)
+                    if status == 429
+                    else backoff
+                )
+                logger.warning(
+                    "Discord webhook HTTP %d on attempt %d/%d; retrying in %.2fs",
+                    status,
+                    attempt + 1,
+                    max_attempts,
+                    delay,
+                )
+                await self._retry_sleep(delay)
+                continue
+
+            logger.warning(
+                "Discord webhook non-retryable HTTP %d on attempt %d/%d",
+                status,
+                attempt + 1,
+                max_attempts,
             )
-            response.raise_for_status()
-            return True
-        except Exception as exc:
-            logger.warning("Discord webhook delivery failed: %s", exc)
             return False
+
+        return False
 
     async def dispatch(self, hit: ScoredHit, search_url: str | None = None) -> bool:
         """Play alert audio and schedule optional Discord webhook for tier >= 1 when unmuted."""

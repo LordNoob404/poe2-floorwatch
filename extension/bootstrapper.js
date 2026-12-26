@@ -9,7 +9,42 @@
     mergeStratifiedSlices, groupEntriesByQuery, interruptibleSleep,
   } = root.FloorWatchBootstrapUtils || require("./lib/bootstrap_utils.js");
 
-  const activeBootstrapUrls = new Set();
+  class RefCountedUrlSet {
+    constructor() {
+      this._counts = new Map();
+    }
+
+    add(url) {
+      this._counts.set(url, (this._counts.get(url) || 0) + 1);
+      return this;
+    }
+
+    delete(url) {
+      const current = this._counts.get(url);
+      if (!current) return false;
+      if (current <= 1) this._counts.delete(url);
+      else this._counts.set(url, current - 1);
+      return true;
+    }
+
+    has(url) {
+      return this._counts.has(url);
+    }
+
+    count(url) {
+      return this._counts.get(url) || 0;
+    }
+
+    clear() {
+      this._counts.clear();
+    }
+
+    get size() {
+      return this._counts.size;
+    }
+  }
+
+  const activeBootstrapUrls = new RefCountedUrlSet();
   let currentRun = null;
   let lastStatus = {
     status: "idle", fetched: 0, total: 0, waitMs: 0, reason: "idle",
@@ -105,10 +140,13 @@
     if (!doFetch) throw new Error("No fetch implementation available.");
 
     const rl = root.FloorWatchRateLimit || require("./ratelimit.js");
-    const pacer = customPacer || new rl.RateLimitPacer({
-      sleep: (ms) => interruptibleSleep(ms, () => state.cancelled),
-    });
-    pacer.reset();
+    const pacer = customPacer || (typeof rl.getSharedPacer === "function"
+      ? rl.getSharedPacer()
+      : new rl.RateLimitPacer({
+          sleep: (ms) => interruptibleSleep(ms, () => state.cancelled),
+        }));
+    if (typeof pacer.resetRunCounters === "function") pacer.resetRunCounters();
+    else if (typeof pacer.reset === "function") pacer.reset();
 
     const safeOrigin = normalizeOrigin(origin);
     let activePrefix = normalizeApiPrefix(apiPrefix);
@@ -152,18 +190,19 @@
         const chunkQueryId = chunk.queryId || searchId;
         let url = `${safeOrigin}${activePrefix}/fetch/${chunk.ids.join(",")}?query=${encodeURIComponent(chunkQueryId)}`;
 
-        if (i > 0) {
-          const waitMs = Math.max(0, pacer.nextAllowedMs - pacer.now());
-          if (waitMs > 0) {
-            emit(state, onProgress, {
-              status: "waiting", waitMs, reason: pacer.lastReason,
-              message: `Waiting ${(waitMs / 1000).toFixed(1)}s (${pacer.lastReason}) before batch ${i + 1}/${chunks.length}...`,
-            });
-          }
-          await pacer.waitNext();
-        } else {
-          pacer.lastRequestMs = pacer.now();
+        const nowMs = typeof pacer.now === "function" ? pacer.now() : Date.now();
+        const floorWait = pacer.lastRequestMs > 0
+          ? Math.max(0, (pacer.minDelayMs ?? rl.MIN_DELAY_MS) - Math.max(0, nowMs - pacer.lastRequestMs))
+          : 0;
+        const scheduledWait = Math.max(0, pacer.nextAllowedMs - nowMs);
+        const waitMs = Math.max(floorWait, scheduledWait);
+        if (waitMs > 0) {
+          emit(state, onProgress, {
+            status: "waiting", waitMs, reason: pacer.lastReason,
+            message: `Waiting ${(waitMs / 1000).toFixed(1)}s (${pacer.lastReason}) before batch ${i + 1}/${chunks.length}...`,
+          });
         }
+        await pacer.waitNext({ isCancelled: () => state.cancelled });
         if (state.cancelled) { completedNormally = false; break; }
 
         let retried429 = false;
@@ -218,7 +257,7 @@
               status: "waiting", waitMs: pace.delayMs, reason: pace.reason,
               message: `HTTP 429 received. Backing off ${(pace.delayMs / 1000).toFixed(1)}s before retrying batch ${i + 1}/${chunks.length}...`,
             });
-            await pacer.waitNext();
+            await pacer.waitNext({ isCancelled: () => state.cancelled });
             continue;
           }
 
@@ -282,7 +321,7 @@
   }
 
   const api = {
-    BACKEND_BASE_URL, DEFAULT_MAX_ITEMS, HARD_MAX_ITEMS, CHUNK_SIZE, activeBootstrapUrls,
+    BACKEND_BASE_URL, DEFAULT_MAX_ITEMS, HARD_MAX_ITEMS, CHUNK_SIZE, RefCountedUrlSet, activeBootstrapUrls,
     normalizeOrigin, normalizeApiPrefix, mergeStratifiedEntries, mergeStratifiedSlices,
     groupEntriesByQuery, startBootstrap, cancel, getStatus,
   };

@@ -9,34 +9,18 @@ from typing import Any
 from fastapi import APIRouter, Request
 
 from app.api.common import (
-    SSEEventBus,
-    _call_scorer_train,
-    _dominant_item_group,
-    _extract_valid_deduped,
-    _get_active_cache,
-    _get_last_watchlist_alert_ts,
-    _reextract_stored_listings,
-    _renormalize_stored_listings,
-    _utc_now_iso,
-    _watchlist_not_found_exc,
+    SSEEventBus, _call_scorer_train, _dominant_item_group, _extract_valid_deduped,
+    _get_active_cache, _get_last_watchlist_alert_ts, _reextract_stored_listings,
+    _renormalize_stored_listings, _utc_now_iso, _watchlist_not_found_exc,
 )
-from app.api.suggestions_api import (
-    auto_suggestions_min_samples,
-    generate_and_persist_suggestions,
-)
+from app.api.fx_sync import apply_listing_rune_prices
+from app.api.suggestions_api import auto_suggestions_min_samples, generate_and_persist_suggestions
 from app.features.corruption import compute_item_group, is_shared_item_group, pool_model_key
+from app.features.query_decoder import decode_search_query
 from app.schemas import (
-    BootstrapRequest,
-    BootstrapResponse,
-    DeleteWatchlistResponse,
-    RefreshIdsRequest,
-    RefreshIdsResponse,
-    RetrainResponse,
-    ScoredHit,
-    SimulateRequest,
-    SimulateResponse,
-    WatchlistConfigPatch,
-    WatchlistSummary,
+    BootstrapRequest, BootstrapResponse, DeleteWatchlistResponse, RefreshIdsRequest,
+    RefreshIdsResponse, RetrainResponse, ScoredHit, SimulateRequest, SimulateResponse,
+    WatchlistConfigPatch, WatchlistSummary,
 )
 
 logger = logging.getLogger(__name__)
@@ -109,43 +93,34 @@ async def bootstrap_watchlist(req: BootstrapRequest, request: Request) -> Bootst
     scorer = request.app.state.scorer
     sse_bus: SSEEventBus = request.app.state.sse_bus
 
+    _, decoded_query = decode_search_query(req.search_id, req.search_url)
     wl = repo.upsert_watchlist(
         search_id=req.search_id,
         label=req.label,
         league=req.league,
         search_url=req.search_url,
         instant_buyout_only=req.instant_buyout_only,
+        search_query_json=decoded_query.model_dump_json() if decoded_query is not None else None,
     )
     await fx.refresh_if_stale(req.league)
 
     now_iso = _utc_now_iso()
     rows: list[dict[str, Any]] = []
     quarantined = 0
+    rune_valuer = getattr(request.app.state, "rune_valuer", None)
     for entry, extracted in _extract_valid_deduped(extractor, req.items):
-        ig, disp = compute_item_group(
-            extracted.item_name, extracted.base_type, extracted.rarity, extracted.identified, req.search_id
-        )
+        ig, disp = compute_item_group(extracted.item_name, extracted.base_type, extracted.rarity, extracted.identified, req.search_id)
         price_exalt, fx_status = fx.normalize(req.league, extracted.price_amount, extracted.price_currency)
+        sock_val, net_px = apply_listing_rune_prices(extracted, rune_valuer, req.league, price_exalt)
         if fx_status == "quarantined":
             quarantined += 1
-        rows.append(
-            {
-                "listing_id": extracted.listing_id,
-                "league": req.league,
-                "item_name": disp,
-                "item_group": ig,
-                "indexed_at": extracted.indexed_at,
-                "last_seen_at": now_iso,
-                "price_amount": extracted.price_amount,
-                "price_currency": extracted.price_currency,
-                "price_exalt": price_exalt,
-                "fx_status": fx_status,
-                "has_buyout_fee": extracted.has_buyout_fee,
-                "source": "bootstrap",
-                "features": extracted.model_dump(),
-                "raw": entry,
-            }
-        )
+        rows.append({
+            "listing_id": extracted.listing_id, "league": req.league, "item_name": disp, "item_group": ig,
+            "indexed_at": extracted.indexed_at, "last_seen_at": now_iso, "price_amount": extracted.price_amount,
+            "price_currency": extracted.price_currency, "price_exalt": price_exalt, "fx_status": fx_status,
+            "socketed_value_exalt": sock_val, "net_price_exalt": net_px,
+            "has_buyout_fee": extracted.has_buyout_fee, "source": "bootstrap", "features": extracted.model_dump(), "raw": entry,
+        })
 
     ingested = repo.upsert_listings(req.search_id, rows)
     primary_group, primary_name = _dominant_item_group(rows, req.search_id)
@@ -156,7 +131,7 @@ async def bootstrap_watchlist(req: BootstrapRequest, request: Request) -> Bootst
     just_ingested_ids = {r["listing_id"] for r in rows}
     _renormalize_stored_listings(
         repo, fx, req.search_id, req.league,
-        skip_ids=just_ingested_ids, item_group=primary_group if shared else None,
+        skip_ids=just_ingested_ids, item_group=primary_group if shared else None, rune_valuer=rune_valuer,
     )
 
     if req.all_result_ids is not None and len(req.all_result_ids) > 0:
@@ -249,7 +224,8 @@ async def retrain_watchlist(search_id: str, request: Request) -> RetrainResponse
         league=wl.league if shared else None, item_group=wl.item_group if shared else None,
     )
     _renormalize_stored_listings(
-        repo, fx, search_id, wl.league, item_group=wl.item_group if shared else None
+        repo, fx, search_id, wl.league, item_group=wl.item_group if shared else None,
+        rune_valuer=getattr(request.app.state, "rune_valuer", None),
     )
 
     training_listings, active_listings = _load_pool_or_single_listings(
@@ -297,6 +273,9 @@ async def delete_watchlist(search_id: str, request: Request) -> DeleteWatchlistR
     _get_last_watchlist_alert_ts(request.app).pop(search_id, None)
     if hasattr(scorer, "evict"):
         scorer.evict(search_id)
+    models_dir = getattr(scorer, "models_dir", None)
+    if models_dir is not None and hasattr(repo, "gc_orphan_artifacts"):
+        repo.gc_orphan_artifacts(models_dir)
     return DeleteWatchlistResponse(deleted=True, search_id=search_id)
 
 

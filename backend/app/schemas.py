@@ -8,6 +8,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 from pydantic import BaseModel, Field
 
 from app.schemas_v2 import (
+    DecodedSearchQuery,
     DesiredPref,
     ListingImportRequest,
     ListingImportResponse,
@@ -57,6 +58,7 @@ class WatchlistConfig(BaseModel):
     min_fit_score: float = 0.0
     focus_training_on_desired: bool = False
     use_net_rune_price: bool = False
+    min_exalt_per_10k_gold: float = Field(default=0.0, ge=0.0)
 
 
 class ExtractedItem(BaseModel):
@@ -296,6 +298,7 @@ class WatchlistConfigPatch(BaseModel):
     min_fit_score: float | None = None
     focus_training_on_desired: bool | None = None
     use_net_rune_price: bool | None = None
+    min_exalt_per_10k_gold: float | None = Field(default=None, ge=0.0)
 
 
 class BucketDiagnostic(BaseModel):
@@ -375,6 +378,7 @@ class WatchlistSummary(BaseModel):
     drift: DriftStatus | None = None
     negative_mod_warnings: list[str] = Field(default_factory=list)
     market_prior: MarketPriorSummary | None = None
+    search_query: DecodedSearchQuery | None = None
 
 
 class FXSnapshot(BaseModel):

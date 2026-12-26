@@ -1,14 +1,95 @@
-import { apiJson, showToast } from "./api.js";
+import { apiJson, el, showToast } from "./api.js";
 import { fmtDealScore, fmtExalt, fmtPctFraction } from "./format.js";
 import { state } from "./state.js";
 
+let fxAllBound = false;
+
+function fmtFxRate(val) {
+  if (typeof val !== "number" || !Number.isFinite(val)) return "—";
+  if (val === 0) return "0 ex";
+  const abs = Math.abs(val);
+  if (abs >= 1) return fmtExalt(val);
+  if (abs >= 0.01) return val.toFixed(3).replace(/0+$/, "").replace(/\.$/, "") + " ex";
+  if (abs >= 0.0001) return val.toFixed(4).replace(/0+$/, "").replace(/\.$/, "") + " ex";
+  return val.toExponential(2) + " ex";
+}
+
+function fmtVol(vol) {
+  if (typeof vol !== "number" || !Number.isFinite(vol) || vol <= 0) return "";
+  if (vol >= 1000) return Math.round(vol).toLocaleString();
+  return Number.isInteger(vol) ? String(vol) : vol.toFixed(1);
+}
+
+function setFxAllOpen(open) {
+  const btn = document.getElementById("btn-fx-all");
+  const panel = document.getElementById("fx-all-panel");
+  if (!btn || !panel) return;
+  panel.hidden = !open;
+  btn.setAttribute("aria-expanded", open ? "true" : "false");
+}
+
+export function bindFxAllToggle() {
+  if (fxAllBound) return;
+  const btn = document.getElementById("btn-fx-all");
+  const panel = document.getElementById("fx-all-panel");
+  if (!btn || !panel) return;
+  fxAllBound = true;
+  btn.addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    setFxAllOpen(panel.hidden);
+  });
+  panel.addEventListener("click", function (ev) {
+    ev.stopPropagation();
+  });
+  document.addEventListener("click", function () {
+    if (!panel.hidden) setFxAllOpen(false);
+  });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && !panel.hidden) {
+      setFxAllOpen(false);
+      btn.focus();
+    }
+  });
+}
+
+function renderFxAllList(snapshot) {
+  const listEl = document.getElementById("fx-all-list");
+  if (!listEl) return;
+  while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+  const rates = snapshot && snapshot.rates ? snapshot.rates : {};
+  const volumes = snapshot && snapshot.volumes ? snapshot.volumes : {};
+  const entries = Object.entries(rates)
+    .filter(function (pair) { return typeof pair[1] === "number" && Number.isFinite(pair[1]); })
+    .sort(function (a, b) { return b[1] !== a[1] ? b[1] - a[1] : a[0].localeCompare(b[0]); });
+  if (entries.length === 0) {
+    listEl.appendChild(el("span", "fx-all-sub", "No cached FX rates available."));
+    return;
+  }
+  entries.forEach(function ([slug, rate]) {
+    const row = el("div", "fx-all-row");
+    row.appendChild(el("span", "fx-all-name mono", slug));
+    const meta = el("span", "fx-all-meta");
+    const volText = fmtVol(volumes[slug]);
+    if (volText) meta.appendChild(el("span", "fx-all-vol mono", "vol " + volText));
+    meta.appendChild(el("span", "fx-all-val mono", fmtFxRate(rate)));
+    row.appendChild(meta);
+    row.title = volText
+      ? `${slug}: ${fmtFxRate(rate)} (volume ${volText})`
+      : `${slug}: ${fmtFxRate(rate)}`;
+    listEl.appendChild(row);
+  });
+}
+
 /* FX Rates Bar */
 export function renderFx(snapshot) {
+  bindFxAllToggle();
   state.fx = snapshot || null;
   const leagueEl = document.getElementById("fx-league");
   const divEl = document.getElementById("fx-divine");
   const chaosEl = document.getElementById("fx-chaos");
   const exaltEl = document.getElementById("fx-exalt");
+  const regalEl = document.getElementById("fx-regal");
+  const alchEl = document.getElementById("fx-alch");
   const providerEl = document.getElementById("fx-provider");
   const staleEl = document.getElementById("fx-stale");
 
@@ -17,9 +98,12 @@ export function renderFx(snapshot) {
     divEl.textContent = "—";
     chaosEl.textContent = "—";
     exaltEl.textContent = "1.0 ex";
+    if (regalEl) regalEl.textContent = "—";
+    if (alchEl) alchEl.textContent = "—";
     providerEl.textContent = "no provider";
     staleEl.className = "status-pill status-stale";
     staleEl.textContent = "Unavailable";
+    renderFxAllList(null);
     return;
   }
 
@@ -28,6 +112,8 @@ export function renderFx(snapshot) {
   divEl.textContent = rates.divine !== undefined ? fmtExalt(rates.divine) : "—";
   chaosEl.textContent = rates.chaos !== undefined ? fmtExalt(rates.chaos) : "—";
   exaltEl.textContent = rates.exalted !== undefined ? fmtExalt(rates.exalted) : "1.0 ex";
+  if (regalEl) regalEl.textContent = rates.regal !== undefined ? fmtFxRate(rates.regal) : "—";
+  if (alchEl) alchEl.textContent = rates.alch !== undefined ? fmtFxRate(rates.alch) : "—";
   providerEl.textContent = snapshot.provider || "unknown";
 
   if (snapshot.stale) {
@@ -38,6 +124,7 @@ export function renderFx(snapshot) {
     staleEl.textContent = "Fresh";
   }
   staleEl.title = snapshot.fetched_at ? "Fetched: " + snapshot.fetched_at : "";
+  renderFxAllList(snapshot);
 }
 
 export async function loadFx() {

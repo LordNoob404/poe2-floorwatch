@@ -12,33 +12,30 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.api.common import (
-    SSEEventBus,
-    _call_scorer_train,
-    _dominant_item_group,
-    _extract_valid_deduped,
-    _format_listed_raw,
-    _get_active_cache,
-    _get_last_watchlist_alert_ts,
-    _parse_listed_raw,
-    _prune_stale_cache,
-    _schedule_fx_refresh,
-    _utc_now_iso,
-    _watchlist_not_found_exc,
-    populate_hit_urls,
+    SSEEventBus, _call_scorer_train, _dominant_item_group, _extract_valid_deduped,
+    _format_listed_raw, _get_active_cache, _get_last_watchlist_alert_ts, _parse_listed_raw,
+    _prune_stale_cache, _schedule_fx_refresh, _utc_now_iso, _watchlist_not_found_exc, populate_hit_urls,
 )
+from app.api.fx_sync import apply_listing_rune_prices
 from app.features.corruption import compute_item_group, is_shared_item_group, pool_model_key
 from app.schemas import (
-    BootstrapResponse,
-    LiveHitRequest,
-    LiveHitResponse,
-    ModelDiagnostics,
-    PassiveIngestRequest,
-    PassiveIngestResponse,
-    ScoredHit,
+    BootstrapResponse, LiveHitRequest, LiveHitResponse, ModelDiagnostics,
+    PassiveIngestRequest, PassiveIngestResponse, ScoredHit,
 )
 
 router = APIRouter()
 _SCORE_SIG_CACHE: dict[int, tuple[Any, tuple[bool, bool, bool]]] = {}
+
+
+def _cache_entry(row: dict[str, Any], search_id: str, first_seen: str, last_seen: str) -> dict[str, Any]:
+    return {
+        "listing_id": row["listing_id"], "search_id": search_id, "indexed_at": row["indexed_at"],
+        "first_seen_at": first_seen, "last_seen_at": last_seen, "price_amount": row["price_amount"],
+        "price_currency": row["price_currency"], "price_exalt": row["price_exalt"],
+        "socketed_value_exalt": row.get("socketed_value_exalt"), "net_price_exalt": row.get("net_price_exalt"),
+        "fx_status": row["fx_status"], "has_buyout_fee": bool(row["has_buyout_fee"]),
+        "source": row["source"], "features": row["features"], "raw": None,
+    }
 
 
 def _score_with_optional_rune_valuer(
@@ -158,6 +155,7 @@ async def live_hit(search_id: str, req: LiveHitRequest, request: Request) -> Liv
 
     active_list = list(cache_map.values())
     now_iso = _utc_now_iso()
+    rune_valuer = getattr(request.app.state, "rune_valuer", None)
     results: list[ScoredHit] = []
     listing_rows: list[dict[str, Any]] = []
     event_records: list[tuple[ScoredHit, float | None, str | None, bool]] = []
@@ -165,12 +163,13 @@ async def live_hit(search_id: str, req: LiveHitRequest, request: Request) -> Liv
     for entry, ext in extracted_items:
         ig, disp = compute_item_group(ext.item_name, ext.base_type, ext.rarity, ext.identified, search_id)
         price_exalt, fx_status = fx.normalize(req.league, ext.price_amount, ext.price_currency)
+        sock_val, net_px = apply_listing_rune_prices(ext, rune_valuer, req.league, price_exalt)
         listed_raw = _format_listed_raw(ext.price_amount, ext.price_currency)
         ext_dump = ext.model_dump()
 
         hit = _score_with_optional_rune_valuer(
             scorer, search_id, m_key, ext, price_exalt, listed_raw, fx_status, wl.config,
-            active_list, wl.instant_buyout_only, getattr(request.app.state, "rune_valuer", None), wl.league,
+            active_list, wl.instant_buyout_only, rune_valuer, wl.league,
         )
         hit.source = req.source
         hit.account_name = ext.account_name
@@ -203,6 +202,7 @@ async def live_hit(search_id: str, req: LiveHitRequest, request: Request) -> Liv
             "listing_id": ext.listing_id, "league": wl.league, "item_name": disp, "item_group": ig,
             "indexed_at": ext.indexed_at, "last_seen_at": now_iso, "price_amount": ext.price_amount,
             "price_currency": ext.price_currency, "price_exalt": price_exalt, "fx_status": fx_status,
+            "socketed_value_exalt": sock_val, "net_price_exalt": net_px,
             "has_buyout_fee": ext.has_buyout_fee, "source": req.source, "features": ext_dump, "raw": entry,
         })
         event_records.append((hit, ext.price_amount, ext.price_currency, hit.alert_dispatched))
@@ -224,13 +224,7 @@ async def live_hit(search_id: str, req: LiveHitRequest, request: Request) -> Liv
             eligible = row["fx_status"] == "ok" and row["price_exalt"] is not None and (not wl.instant_buyout_only or bool(row["has_buyout_fee"]))
             if eligible:
                 prev = cache_map.get(lid)
-                entry_obj = {
-                    "listing_id": lid, "search_id": search_id, "indexed_at": row["indexed_at"],
-                    "first_seen_at": prev["first_seen_at"] if prev is not None else now_iso, "last_seen_at": now_iso,
-                    "price_amount": row["price_amount"], "price_currency": row["price_currency"],
-                    "price_exalt": row["price_exalt"], "fx_status": row["fx_status"],
-                    "has_buyout_fee": bool(row["has_buyout_fee"]), "source": row["source"], "features": row["features"], "raw": None,
-                }
+                entry_obj = _cache_entry(row, search_id, prev["first_seen_at"] if prev is not None else now_iso, now_iso)
                 for cm in sib_maps:
                     cm[lid] = entry_obj
             else:
@@ -254,20 +248,21 @@ async def passive_ingest(req: PassiveIngestRequest, request: Request) -> Passive
         return PassiveIngestResponse(harvested=0)
 
     now_iso = _utc_now_iso()
+    rune_valuer = getattr(request.app.state, "rune_valuer", None)
     harvested_rows: list[dict[str, Any]] = []
     for entry, ext in _extract_valid_deduped(extractor, req.items):
         ig, disp = compute_item_group(ext.item_name, ext.base_type, ext.rarity, ext.identified, req.search_id)
         if not is_shared_item_group(ig):
             continue
         price_exalt, fx_status = fx.normalize(req.league, ext.price_amount, ext.price_currency)
-        harvested_rows.append(
-            {
-                "listing_id": ext.listing_id, "league": req.league, "item_name": disp, "item_group": ig,
-                "indexed_at": ext.indexed_at, "last_seen_at": now_iso, "price_amount": ext.price_amount,
-                "price_currency": ext.price_currency, "price_exalt": price_exalt, "fx_status": fx_status,
-                "has_buyout_fee": ext.has_buyout_fee, "source": "passive", "features": ext.model_dump(), "raw": entry,
-            }
-        )
+        sock_val, net_px = apply_listing_rune_prices(ext, rune_valuer, req.league, price_exalt)
+        harvested_rows.append({
+            "listing_id": ext.listing_id, "league": req.league, "item_name": disp, "item_group": ig,
+            "indexed_at": ext.indexed_at, "last_seen_at": now_iso, "price_amount": ext.price_amount,
+            "price_currency": ext.price_currency, "price_exalt": price_exalt, "fx_status": fx_status,
+            "socketed_value_exalt": sock_val, "net_price_exalt": net_px,
+            "has_buyout_fee": ext.has_buyout_fee, "source": "passive", "features": ext.model_dump(), "raw": entry,
+        })
     if not harvested_rows:
         return PassiveIngestResponse(harvested=0)
 
@@ -293,12 +288,7 @@ async def passive_ingest(req: PassiveIngestRequest, request: Request) -> Passive
     sib_ids = repo.get_sibling_search_ids(req.league, primary_group)
     for r in group_rows:
         if r["fx_status"] == "ok" and r["price_exalt"] is not None and (not wl.instant_buyout_only or bool(r["has_buyout_fee"])):
-            entry_obj = {
-                "listing_id": r["listing_id"], "search_id": req.search_id, "indexed_at": r["indexed_at"],
-                "first_seen_at": now_iso, "last_seen_at": now_iso, "price_amount": r["price_amount"],
-                "price_currency": r["price_currency"], "price_exalt": r["price_exalt"], "fx_status": r["fx_status"],
-                "has_buyout_fee": bool(r["has_buyout_fee"]), "source": "passive", "features": r["features"], "raw": None,
-            }
+            entry_obj = _cache_entry(r, req.search_id, now_iso, now_iso)
             for sid in sib_ids:
                 if sid in active_cache:
                     active_cache[sid][r["listing_id"]] = entry_obj
@@ -346,12 +336,17 @@ async def list_events(
     request: Request,
     search_id: str | None = Query(default=None),
     item_name: str | None = Query(default=None),
+    league: str | None = Query(default=None),
     min_tier: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=1000),
 ) -> list[ScoredHit]:
     repo = request.app.state.repo
     hits = repo.list_events(
-        search_id=search_id or None, item_name=item_name or None, min_tier=min_tier, limit=limit
+        search_id=search_id or None,
+        item_name=item_name or None,
+        league=league,
+        min_tier=min_tier,
+        limit=limit,
     )
     need_backfill = [h for h in hits if not h.account_name or not h.direct_trade_url or not h.broad_seller_url]
     if need_backfill:

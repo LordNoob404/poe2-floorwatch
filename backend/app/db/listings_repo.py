@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
 from app.db.repo_base import (
     _parse_json_dict,
     _parse_utc_iso,
+    _row_to_listing_dict,
     _serialize_json_field,
     _utc_now_iso,
 )
@@ -16,42 +16,14 @@ from app.features.corruption import compute_item_group
 
 _LISTING_COLS_BASE = (
     "listing_id, search_id, indexed_at, first_seen_at, last_seen_at, "
-    "price_amount, price_currency, price_exalt, fx_status, has_buyout_fee, source, features_json"
+    "price_amount, price_currency, price_exalt, socketed_value_exalt, net_price_exalt, "
+    "fx_status, has_buyout_fee, source, features_json"
 )
 _LISTING_COLS_TRAIN = (
     "listing_id, search_id, indexed_at, first_seen_at, last_seen_at, gone_at, estimated_sold, "
-    "lifecycle_status, sold_confidence, price_amount, price_currency, price_exalt, fx_status, "
-    "has_buyout_fee, source, features_json"
+    "lifecycle_status, sold_confidence, price_amount, price_currency, price_exalt, "
+    "socketed_value_exalt, net_price_exalt, fx_status, has_buyout_fee, source, features_json"
 )
-
-
-def _row_to_listing_dict(
-    r: sqlite3.Row,
-    *,
-    include_raw: bool = False,
-    include_gone: bool = False,
-) -> dict[str, Any]:
-    out: dict[str, Any] = {
-        "listing_id": str(r["listing_id"]),
-        "search_id": r["search_id"],
-        "indexed_at": r["indexed_at"],
-        "first_seen_at": r["first_seen_at"],
-        "last_seen_at": r["last_seen_at"],
-        "price_amount": r["price_amount"],
-        "price_currency": r["price_currency"],
-        "price_exalt": r["price_exalt"],
-        "fx_status": r["fx_status"],
-        "has_buyout_fee": bool(r["has_buyout_fee"]),
-        "source": r["source"],
-        "features": _parse_json_dict(r["features_json"]),
-        "raw": (_parse_json_dict(r["raw_json"]) if r["raw_json"] else None) if include_raw else None,
-    }
-    if include_gone:
-        out["gone_at"] = r["gone_at"]
-        out["estimated_sold"] = bool(r["estimated_sold"])
-        out["lifecycle_status"] = r["lifecycle_status"]
-        out["sold_confidence"] = r["sold_confidence"]
-    return out
 
 
 class ListingsRepoMixin:
@@ -89,6 +61,7 @@ class ListingsRepoMixin:
             row.get("price_amount"), row.get("price_currency"), row.get("price_exalt"),
             row.get("fx_status") or "ok", 1 if row.get("has_buyout_fee") else 0,
             row.get("source") or "bootstrap", features_json, _serialize_json_field(raw_val),
+            row.get("socketed_value_exalt"), row.get("net_price_exalt"),
         )
 
     def upsert_listing(self, search_id: str, row: dict[str, Any]) -> None:
@@ -108,8 +81,8 @@ class ListingsRepoMixin:
                 "INSERT INTO listings ("
                 "listing_id, search_id, league, item_name, item_group, indexed_at, first_seen_at, last_seen_at, "
                 "gone_at, estimated_sold, price_amount, price_currency, price_exalt, fx_status, has_buyout_fee, "
-                "source, features_json, raw_json"
-                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "source, features_json, raw_json, socketed_value_exalt, net_price_exalt"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(search_id, listing_id) DO UPDATE SET "
                 "league = COALESCE(excluded.league, listings.league), "
                 "item_name = COALESCE(excluded.item_name, listings.item_name), "
@@ -120,7 +93,9 @@ class ListingsRepoMixin:
                 "price_amount = excluded.price_amount, price_currency = excluded.price_currency, "
                 "price_exalt = excluded.price_exalt, fx_status = excluded.fx_status, "
                 "has_buyout_fee = excluded.has_buyout_fee, source = excluded.source, "
-                "features_json = excluded.features_json, raw_json = excluded.raw_json",
+                "features_json = excluded.features_json, raw_json = excluded.raw_json, "
+                "socketed_value_exalt = excluded.socketed_value_exalt, "
+                "net_price_exalt = excluded.net_price_exalt",
                 params,
             )
         return len(params)
@@ -306,7 +281,8 @@ class ListingsRepoMixin:
     def get_listings_for_renorm(self, search_id: str) -> list[dict[str, Any]]:
         with self._lock, self._tx() as conn:
             rows = conn.execute(
-                "SELECT listing_id, price_amount, price_currency, price_exalt, fx_status FROM listings WHERE search_id = ?",
+                "SELECT listing_id, price_amount, price_currency, price_exalt, fx_status, "
+                "features_json, socketed_value_exalt, net_price_exalt FROM listings WHERE search_id = ?",
                 (search_id,),
             ).fetchall()
         return [dict(r) for r in rows]
@@ -314,22 +290,41 @@ class ListingsRepoMixin:
     def get_pool_listings_for_renorm(self, league: str, item_group: str) -> list[dict[str, Any]]:
         with self._lock, self._tx() as conn:
             rows = conn.execute(
-                "SELECT search_id, listing_id, price_amount, price_currency, price_exalt, fx_status "
+                "SELECT search_id, listing_id, price_amount, price_currency, price_exalt, fx_status, "
+                "features_json, socketed_value_exalt, net_price_exalt "
                 "FROM listings WHERE LOWER(league) = LOWER(?) AND item_group = ?",
                 (league, item_group),
             ).fetchall()
         return [{**dict(r), "search_id": str(r["search_id"]), "listing_id": str(r["listing_id"])} for r in rows]
 
-    def update_listing_fx_prices(self, search_id: str, updates: list[tuple[float | None, str, str]]) -> int:
+    def update_listing_fx_prices(self, search_id: str, updates: list[tuple[Any, ...]]) -> int:
         if not updates:
             return 0
-        params = [(pe, st, search_id, lid) for pe, st, lid in updates]
+        params3: list[tuple[Any, ...]] = []
+        params5: list[tuple[Any, ...]] = []
+        for u in updates:
+            if len(u) == 5:
+                pe, st, sock_val, net_px, lid = u
+                params5.append((pe, st, sock_val, net_px, search_id, lid))
+            else:
+                pe, st, lid = u
+                params3.append((pe, st, search_id, lid))
+        updated = 0
         with self._lock, self._tx() as conn:
-            cur = conn.executemany(
-                "UPDATE listings SET price_exalt = ?, fx_status = ? WHERE search_id = ? AND listing_id = ?",
-                params,
-            )
-            return int(cur.rowcount) if cur.rowcount is not None and cur.rowcount >= 0 else len(params)
+            if params3:
+                cur = conn.executemany(
+                    "UPDATE listings SET price_exalt = ?, fx_status = ? WHERE search_id = ? AND listing_id = ?",
+                    params3,
+                )
+                updated += int(cur.rowcount) if cur.rowcount is not None and cur.rowcount >= 0 else len(params3)
+            if params5:
+                cur = conn.executemany(
+                    "UPDATE listings SET price_exalt = ?, fx_status = ?, socketed_value_exalt = ?, net_price_exalt = ? "
+                    "WHERE search_id = ? AND listing_id = ?",
+                    params5,
+                )
+                updated += int(cur.rowcount) if cur.rowcount is not None and cur.rowcount >= 0 else len(params5)
+        return updated
 
     def get_listings_for_reextract(self, search_id: str) -> list[dict[str, Any]]:
         with self._lock, self._tx() as conn:

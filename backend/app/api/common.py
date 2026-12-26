@@ -215,24 +215,32 @@ def _reextract_stored_listings(
 
 def _renormalize_stored_listings(
     repo: Any, fx: Any, search_id: str, league: str,
-    skip_ids: set[str] | None = None, item_group: str | None = None,
-) -> None:
+    skip_ids: set[str] | None = None, item_group: str | None = None, rune_valuer: Any = None,
+) -> int:
+    from app.api.fx_sync import compute_listing_rune_prices, parse_features_dict
+
     skip = skip_ids or set()
     if is_shared_item_group(item_group) and hasattr(repo, "get_pool_listings_for_renorm"):
         renorm_rows = repo.get_pool_listings_for_renorm(league, item_group)
     else:
         renorm_rows = repo.get_listings_for_renorm(search_id)
-    by_sid: dict[str, list[tuple[float | None, str, str]]] = {}
+    by_sid: dict[str, list[tuple[Any, ...]]] = {}
     for stored in renorm_rows:
-        lid = stored["listing_id"]
-        rsid = str(stored.get("search_id") or search_id)
+        lid, rsid = stored["listing_id"], str(stored.get("search_id") or search_id)
         if rsid == search_id and lid in skip:
             continue
         new_px, new_st = fx.normalize(league, stored["price_amount"], stored["price_currency"])
-        if new_st != stored["fx_status"] or _price_differs(stored["price_exalt"], new_px):
-            by_sid.setdefault(rsid, []).append((new_px, new_st, lid))
-    for rsid, fx_updates in by_sid.items():
-        repo.update_listing_fx_prices(rsid, fx_updates)
+        feats = parse_features_dict(stored.get("features_json"))
+        old_sock, old_net = stored.get("socketed_value_exalt"), stored.get("net_price_exalt")
+        if rune_valuer is None and old_sock is not None and feats.get("socketed_value_exalt") is None:
+            feats["socketed_value_exalt"] = old_sock
+        new_sock, new_net = compute_listing_rune_prices(rune_valuer, league, feats, new_px)
+        if (
+            new_st != stored["fx_status"] or _price_differs(stored["price_exalt"], new_px)
+            or _price_differs(old_sock, new_sock) or _price_differs(old_net, new_net)
+        ):
+            by_sid.setdefault(rsid, []).append((new_px, new_st, new_sock, new_net, lid))
+    return sum(int(repo.update_listing_fx_prices(rsid, upd) or 0) for rsid, upd in by_sid.items())
 
 
 def _get_bg_tasks(app: Any) -> set[asyncio.Task[Any]]:
@@ -271,7 +279,13 @@ def _schedule_fx_refresh(app: Any, fx: Any, league: str) -> None:
 
     async def _runner() -> None:
         try:
-            await fx.refresh_if_stale(league)
+            old_snap = fx.get_snapshot(league) if hasattr(fx, "get_snapshot") else None
+            old_rates = dict(old_snap.rates) if old_snap and getattr(old_snap, "rates", None) else {}
+            old_lg = (getattr(old_snap, "league", "") or "").strip().lower() if old_snap else ""
+            new_snap = await fx.refresh_if_stale(league)
+            if new_snap is not None and old_rates and old_lg == (getattr(new_snap, "league", "") or "").strip().lower():
+                from app.api.fx_sync import handle_fx_update
+                await handle_fx_update(app, new_snap.league, old_rates, new_snap.rates, stale=bool(new_snap.stale))
         except Exception as exc:  # noqa: BLE001 - background guard
             logger.warning("Background FX refresh failed for league=%r: %s", league, exc)
         finally:

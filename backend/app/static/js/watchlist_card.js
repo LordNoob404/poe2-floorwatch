@@ -1,8 +1,12 @@
 import { apiJson, el, safeHttpUrl, showToast } from "./api.js";
-import { buildDesiredEditor } from "./desired_editor.js";
+import { buildDesiredEditor, makeInfoTip } from "./desired_editor.js";
 import { fmtExalt, fmtNum, fmtPctFraction, fmtTimestamp } from "./format.js";
 import { buildMarketPriorStrip } from "./market_prior.js";
 import { state, updateWatchlistState } from "./state.js";
+
+const DRIVERS_TIP = "Spearman rank correlation between each mod and bucket-centered log-price residuals. Higher weight means a stronger price impact signal, not a causal guarantee.";
+const MIN_SNR_TIP = "Minimum signal-to-noise ratio in bucket σ units required to alert, filtering noisy discounts in wide-spread markets.";
+const MIN_GOLD_EFF_TIP = "Minimum exalt saved per 10k gold buyout fee required to alert (0 disables). Listings without gold fee data are unaffected.";
 
 function bucketSold24h(b) {
   const v = b && b.sold_24h;
@@ -10,9 +14,7 @@ function bucketSold24h(b) {
 }
 
 function fmtTts(hours) {
-  if (typeof hours !== "number" || !Number.isFinite(hours) || hours < 0) {
-    return "—";
-  }
+  if (typeof hours !== "number" || !Number.isFinite(hours) || hours < 0) return "—";
   if (hours < 1) {
     const mins = Math.round(hours * 60);
     return mins >= 60 ? "1.0h" : mins + "m";
@@ -22,25 +24,18 @@ function fmtTts(hours) {
 
 function makeStatBox(label, valueText, wide) {
   const box = el("div", wide ? "stat-box stat-box-wide" : "stat-box");
-  box.appendChild(el("span", "meta-label", label));
   const valEl = el("span", "stat-val mono", valueText);
   valEl.title = valueText;
-  box.appendChild(valEl);
+  box.append(el("span", "meta-label", label), valEl);
   return box;
 }
 
 function makeTierCol(makeInput, title, cls, discFrac, saveVal, defDisc, defSave) {
   const col = el("div", "tier-col");
-  col.appendChild(el("div", "tier-col-title " + cls, title));
-  const disc = makeInput(
-    "Discount %",
-    Number(((discFrac !== undefined ? discFrac : defDisc) * 100).toFixed(1)),
-    "1"
-  );
+  const disc = makeInput("Discount %", Number(((discFrac !== undefined ? discFrac : defDisc) * 100).toFixed(1)), "1");
   const save = makeInput("Min Savings (ex)", saveVal !== undefined ? saveVal : defSave, "1");
-  col.appendChild(disc.wrap);
-  col.appendChild(save.wrap);
-  return { col: col, disc: disc, save: save };
+  col.append(el("div", "tier-col-title " + cls, title), disc.wrap, save.wrap);
+  return { col, disc, save };
 }
 
 function readTierCount(counts, num) {
@@ -193,12 +188,17 @@ function buildThresholdForm(wl, cfg, deps) {
   const extraGrid = el("div", "extra-config-grid-v2");
   const minSavingsInput = deps.makeThresholdInput("Min Savings (ex)", cfg.min_savings_exalt ?? 10, "1");
   const minSnrInput = deps.makeThresholdInput("Min SNR (σ)", cfg.min_snr_sigma ?? 1.5, "0.1");
+  const snrLbl = minSnrInput.wrap.querySelector("span");
+  if (snrLbl) { snrLbl.classList.add("label-with-tip"); snrLbl.appendChild(makeInfoTip(MIN_SNR_TIP)); }
   const cooldownInput = deps.makeThresholdInput("Cooldown (sec)", cfg.alert_cooldown_sec ?? 0, "1");
+  const minGoldEffInput = deps.makeThresholdInput("Min Ex / 10k Gold", cfg.min_exalt_per_10k_gold ?? 0, "1");
+  const goldLbl = minGoldEffInput.wrap.querySelector("span");
+  if (goldLbl) { goldLbl.classList.add("label-with-tip"); goldLbl.appendChild(makeInfoTip(MIN_GOLD_EFF_TIP)); }
   const checkRow = el("div", "wl-checkbox-row");
   const passiveChk = buildCheckbox("Alert on Passive", cfg.alert_on_passive);
   const muteChk = buildCheckbox("Mute Watchlist", cfg.muted);
   checkRow.append(passiveChk.label, muteChk.label);
-  extraGrid.append(minSavingsInput.wrap, minSnrInput.wrap, cooldownInput.wrap, checkRow);
+  extraGrid.append(minSavingsInput.wrap, minSnrInput.wrap, cooldownInput.wrap, minGoldEffInput.wrap, checkRow);
   form.appendChild(extraGrid);
 
   const simPreview = el("div", "sim-preview mono");
@@ -224,6 +224,7 @@ function buildThresholdForm(wl, cfg, deps) {
       Number(minSavingsInput.input.value),
       Number(minSnrInput.input.value),
       Number(cooldownInput.input.value),
+      Number(minGoldEffInput.input.value),
     ];
     if (vals.some(function (n) { return !Number.isFinite(n) || n < 0; })) {
       return null;
@@ -240,6 +241,7 @@ function buildThresholdForm(wl, cfg, deps) {
       min_savings_exalt: vals[6],
       min_snr_sigma: vals[7],
       alert_cooldown_sec: Math.round(vals[8]),
+      min_exalt_per_10k_gold: vals[9],
       alert_on_passive: Boolean(passiveChk.input.checked),
       muted: Boolean(muteChk.input.checked),
     };
@@ -340,6 +342,20 @@ function buildThresholdForm(wl, cfg, deps) {
   return form;
 }
 
+function buildTopDriversRow(wl) {
+  const row = el("div", "wl-drivers-row");
+  const head = el("span", "label-with-tip");
+  head.append(el("span", "meta-label", "Top Price Drivers"), makeInfoTip(DRIVERS_TIP));
+  row.appendChild(head);
+  const drivers = Array.isArray(wl.top_drivers) ? wl.top_drivers : [];
+  if (drivers.length === 0) {
+    row.appendChild(el("span", "wl-drivers-note", "Spearman weights shown in Suggestions tab."));
+  } else {
+    drivers.slice(0, 4).forEach((d) => row.appendChild(el("span", "badge badge-neutral mono", (d && (d.label || d.stat_hash)) || String(d))));
+  }
+  return row;
+}
+
 export function buildWatchlistCard(wl, deps) {
   const card = el("article", "wl-card");
   const cfg = wl.config || {};
@@ -377,6 +393,7 @@ export function buildWatchlistCard(wl, deps) {
     card.appendChild(bucketsSection);
   }
 
+  card.appendChild(buildTopDriversRow(wl));
   card.appendChild(buildDesiredEditor(wl, deps.onSaved));
   card.appendChild(buildThresholdForm(wl, cfg, deps));
   return card;

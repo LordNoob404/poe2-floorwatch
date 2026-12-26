@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import re
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any
 
 _SKILL_LEVEL_RE = re.compile(r"Level\s+(\d+)", re.IGNORECASE)
@@ -13,6 +15,12 @@ _NUM_RE = re.compile(r"[+-]?\d+(?:\.\d+)?")
 _LABEL_NUM_RE = re.compile(r"\d+(?:\.\d+)?")
 _MARKUP_PIPE_RE = re.compile(r"\[[^|\[\]]+\|([^\[\]]+)\]")
 _MARKUP_PLAIN_RE = re.compile(r"\[([^\[\]]+)\]")
+_TEMPLATE_RANGE_RE = re.compile(r"#\s+to\s+#", re.IGNORECASE)
+_FIXED_CLAUSE_RE = re.compile(
+    r"(?:^|[\s,(])(?:every|for|within|after|lasts|past|at\s+least|instead\s+of|up\s+to(?:\s+a\s+(?:maximum|total)\s+of)?)\s*$",
+    re.IGNORECASE,
+)
+_PER_CLAUSE_RE = re.compile(r"(?:^|[\s,(])per\s*$", re.IGNORECASE)
 _FRAME_TYPE_RARITY = {0: "normal", 1: "magic", 2: "rare", 3: "unique"}
 _ELE_RES_NAMES: tuple[str, ...] = ("fire", "cold", "lightning")
 _ATTR_NAMES: tuple[str, ...] = ("strength", "dexterity", "intelligence")
@@ -163,40 +171,119 @@ def _parse_hash_entries(raw_entries: Any) -> list[tuple[str, list[int]]]:
     return parsed
 
 
-def _parse_mod_line(line: str, bounds: tuple[float, float] | None = None) -> tuple[float | None, str]:
-    text = _strip_poe2_markup(line)
-    if (rm := _RANGE_RE.search(text)):
-        value: float | None = (float(rm.group(1)) + float(rm.group(2))) / 2.0
-        return value, " ".join(_RANGE_RE.sub("# to #", text).split())
+@lru_cache(maxsize=2048)
+def _compile_template_regex(clean_template: str) -> re.Pattern[str] | None:
+    if "#" not in clean_template:
+        return None
+    parts = clean_template.split("#")
+    pat = r"([+-]?\d+(?:\.\d+)?)".join(re.escape(p) for p in parts)
+    pat = pat.replace(re.escape("+") + r"([+-]?\d+(?:\.\d+)?)", r"([+-]?\d+(?:\.\d+)?)")
+    try:
+        return re.compile(pat, re.IGNORECASE)
+    except re.error:
+        return None
 
+
+def _extract_value_from_template(template: str, text: str) -> tuple[float | None, str] | None:
+    clean_t = " ".join(template.split())
+    regex = _compile_template_regex(clean_t)
+    if regex is None:
+        return None
+    m = regex.fullmatch(text)
+    if not m:
+        return None
+    vals = [float(g) for g in m.groups()]
+    if not vals:
+        return None
+    if len(vals) == 2 and _TEMPLATE_RANGE_RE.search(clean_t):
+        return (vals[0] + vals[1]) / 2.0, clean_t
+    return vals[0], clean_t
+
+
+def _vaal_expanded_bounds(b_lo: float, b_hi: float) -> tuple[float, float]:
+    va_lo = float(math.floor(0.78 * b_lo)) if b_lo >= 0.0 else float(math.floor(1.22 * b_lo))
+    va_hi = float(math.ceil(1.22 * b_hi)) if b_hi >= 0.0 else float(math.ceil(0.78 * b_hi))
+    return min(b_lo, va_lo), max(b_hi, va_hi)
+
+
+def _in_bounds(v: float, lo: float, hi: float) -> bool:
+    if (lo - 1e-9) <= v <= (hi + 1e-9):
+        return True
+    return hi < 0.0 and (abs(hi) - 1e-9) <= v <= (abs(lo) + 1e-9)
+
+
+def _apply_negative_sign(
+    value: float | None,
+    b_lo: float | None,
+    b_hi: float | None,
+    corrupted: bool,
+) -> float | None:
+    if value is None or value <= 0.0 or b_lo is None or b_hi is None or b_hi >= 0.0:
+        return value
+    check_lo, check_hi = _vaal_expanded_bounds(b_lo, b_hi) if corrupted else (b_lo, b_hi)
+    if check_hi < 0.0 and (abs(check_hi) - 1e-9) <= value <= (abs(check_lo) + 1e-9):
+        return -value
+    return value
+
+
+def _parse_mod_line(
+    line: str,
+    bounds: tuple[float, float] | None = None,
+    *,
+    corrupted: bool = False,
+    stat_template: str | None = None,
+) -> tuple[float | None, str]:
+    text = _strip_poe2_markup(line)
     b_lo, b_hi = (None, None)
     if bounds is not None:
         b_lo, b_hi = (bounds[0], bounds[1]) if bounds[0] <= bounds[1] else (bounds[1], bounds[0])
 
-    nums = _NUM_RE.findall(text)
-    if not nums:
+    # Tier 1: exact GGG stat template match (disambiguates "per 10 Spirit", "every 4s", etc.).
+    if stat_template:
+        tmpl_res = _extract_value_from_template(stat_template, text)
+        if tmpl_res is not None and tmpl_res[0] is not None:
+            return _apply_negative_sign(tmpl_res[0], b_lo, b_hi, corrupted), tmpl_res[1]
+
+    # Tier 2: explicit damage range "X to Y".
+    if (rm := _RANGE_RE.search(text)):
+        value: float | None = (float(rm.group(1)) + float(rm.group(2))) / 2.0
+        return value, " ".join(_RANGE_RE.sub("# to #", text).split())
+
+    # Tier 3: smart multi-number heuristic (prefer non-fixed tokens and earliest match).
+    matches = list(_NUM_RE.finditer(text))
+    if not matches:
         value = None
-    elif len(nums) == 1 or b_lo is None or b_hi is None:
-        value = float(nums[0])
+    elif len(matches) == 1 or b_lo is None or b_hi is None:
+        value = float(matches[0].group(0))
     else:
-        vals = [float(n) for n in nums]
-        inside = [i for i, v in enumerate(vals) if (b_lo - 1e-9) <= v <= (b_hi + 1e-9)]
-        if not inside and b_hi < 0.0:
-            inside = [i for i, v in enumerate(vals) if (abs(b_hi) - 1e-9) <= v <= (abs(b_lo) + 1e-9)]
-        if inside:
-            value = vals[inside[-1]]  # prefer last numeric token inside bounds
-        else:
+        vals = [float(m.group(0)) for m in matches]
+        is_fixed = [
+            bool(_FIXED_CLAUSE_RE.search(text[: m.start()]))
+            or (i > 0 and bool(_PER_CLAUSE_RE.search(text[: m.start()])))
+            for i, m in enumerate(matches)
+        ]
+        va_lo, va_hi = _vaal_expanded_bounds(b_lo, b_hi) if corrupted else (b_lo, b_hi)
+
+        def _pick(indices: list[int]) -> int | None:
+            return indices[0] if indices else None
+
+        chosen = _pick([i for i, v in enumerate(vals) if not is_fixed[i] and _in_bounds(v, b_lo, b_hi)])
+        if chosen is None and corrupted:
+            chosen = _pick([i for i, v in enumerate(vals) if not is_fixed[i] and _in_bounds(v, va_lo, va_hi)])
+        if chosen is None:
+            chosen = _pick([i for i, v in enumerate(vals) if is_fixed[i] and _in_bounds(v, b_lo, b_hi)])
+        if chosen is None and corrupted:
+            chosen = _pick([i for i, v in enumerate(vals) if is_fixed[i] and _in_bounds(v, va_lo, va_hi)])
+        if chosen is None:
             def _dist(v: float) -> float:
                 if b_hi < 0.0 and v > 0.0:
                     alo, ahi = abs(b_hi), abs(b_lo)
                     return 0.0 if alo <= v <= ahi else min(abs(v - alo), abs(v - ahi))
                 return (b_lo - v) if v < b_lo else ((v - b_hi) if v > b_hi else 0.0)
-            value = vals[min(range(len(vals)), key=lambda i: (_dist(vals[i]), -i))]
+            chosen = min(range(len(vals)), key=lambda i: (is_fixed[i], _dist(vals[i]), i))
+        value = vals[chosen]
 
-    if value is not None and value > 0.0 and b_lo is not None and b_hi is not None and b_hi < 0.0:
-        if (abs(b_hi) - 1e-9) <= value <= (abs(b_lo) + 1e-9):
-            value = -value
-
+    value = _apply_negative_sign(value, b_lo, b_hi, corrupted)
     return value, " ".join(_LABEL_NUM_RE.sub("#", text).split())
 
 

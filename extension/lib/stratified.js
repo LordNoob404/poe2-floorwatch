@@ -54,9 +54,6 @@
       if (spec.name === "price_asc" && seedPriceResult && seedPriceResult.resultIds && seedPriceResult.resultIds.length > 0) {
         res = seedPriceResult;
       } else {
-        if (i > 0 || basePriceResult) {
-          await new Promise((resolve) => setTimeout(resolve, 1500));
-        }
         res = await postTradeSearchQuery(meta, spec.query, spec.sort, winningCand);
       }
       if (res && res.resultIds.length > 0) {

@@ -90,6 +90,101 @@
   background: var(--border);
 }
 
+.fx-all-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.fx-all-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 500;
+  min-width: 260px;
+  max-width: 340px;
+  max-height: 360px;
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fx-all-panel[hidden] {
+  display: none;
+}
+
+.fx-all-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fx-all-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.fx-all-sub {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.fx-all-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fx-all-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.fx-all-row:hover {
+  background: var(--bg-hover);
+}
+
+.fx-all-name {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-all-meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.fx-all-val {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.fx-all-vol {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
 .audio-bar {
   flex: 0 0 auto;
 }
@@ -212,3 +307,67 @@
   background: var(--accent-soft);
   color: var(--accent);
 }
+
+/* Reusable Info Tooltip Badge */
+.info-tip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin-left: 4px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: rgba(143, 155, 179, 0.14);
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: help;
+  vertical-align: middle;
+  flex-shrink: 0;
+  transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+.info-tip:hover,
+.info-tip:focus,
+.info-tip:focus-visible {
+  outline: none;
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.info-tip[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 7px);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 260px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: #0d121c;
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.38;
+  text-align: left;
+  white-space: normal;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease;
+  z-index: 700;
+}
+.info-tip-down[data-tip]::after { bottom: auto; top: calc(100% + 7px); }
+.info-tip-end[data-tip]::after { left: auto; right: 0; transform: none; }
+.info-tip:hover[data-tip]::after,
+.info-tip:focus[data-tip]::after,
+.info-tip:focus-visible[data-tip]::after { opacity: 1; visibility: visible; }
+.label-with-tip { display: inline-flex; align-items: center; gap: 2px; }

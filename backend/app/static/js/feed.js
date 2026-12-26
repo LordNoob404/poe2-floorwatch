@@ -1,5 +1,5 @@
-import { apiJson, el, safeHttpUrl, showToast } from "./api.js";
-import { buildDetailRow } from "./feed_detail.js";
+import { el, fetchEvents, safeHttpUrl, showToast } from "./api.js";
+import { buildDetailRow, DEAL_SCORE_TIP, makeInfoTip } from "./feed_detail.js";
 import {
   dealScoreBadgeClass,
   fmtDealScore,
@@ -12,7 +12,77 @@ import {
 } from "./format.js";
 import { hitKey, MAX_FEED_EVENTS, pruneExpandedKeys, state } from "./state.js";
 
+export function resolveHitLeague(hit) {
+  if (!hit || !hit.search_id) {
+    return "";
+  }
+  const wl = state.watchlistById.get(hit.search_id);
+  return wl && wl.league ? String(wl.league).trim() : "";
+}
+
+export function syncLeagueFilterOptions() {
+  const select = document.getElementById("filter-league");
+  if (!select) {
+    return false;
+  }
+  const wrap = document.getElementById("filter-league-wrap");
+  const leagueDisplay = new Map();
+  state.watchlists.forEach(function (wl) {
+    const raw = wl && wl.league ? String(wl.league).trim() : "";
+    if (!raw) {
+      return;
+    }
+    const key = raw.toLowerCase();
+    if (!leagueDisplay.has(key)) {
+      leagueDisplay.set(key, raw);
+    }
+  });
+  const leagues = Array.from(leagueDisplay.values()).sort(function (a, b) {
+    return a.localeCompare(b);
+  });
+  const show = leagues.length > 1;
+  const prev = state.filterLeague || "";
+  const prevKey = prev.toLowerCase();
+
+  while (select.firstChild) {
+    select.removeChild(select.firstChild);
+  }
+  const allOpt = el("option", "", "All leagues");
+  allOpt.value = "";
+  select.appendChild(allOpt);
+  leagues.forEach(function (lg) {
+    const opt = el("option", "", lg);
+    opt.value = lg;
+    select.appendChild(opt);
+  });
+
+  let changed = false;
+  if (show && prev && leagueDisplay.has(prevKey)) {
+    select.value = leagueDisplay.get(prevKey);
+    state.filterLeague = select.value;
+  } else {
+    select.value = "";
+    if (prev) {
+      state.filterLeague = "";
+      changed = true;
+    }
+  }
+
+  select.classList.toggle("hidden", !show);
+  select.hidden = !show;
+  if (wrap) {
+    wrap.hidden = !show;
+  }
+  return changed;
+}
+
 export function eventMatchesFilter(hit) {
+  if (state.filterLeague) {
+    const hitLeague = resolveHitLeague(hit);
+    if (hitLeague.toLowerCase() !== state.filterLeague.toLowerCase()) {
+      return false;
+    }
+  }
   if (state.filterItemName) {
     if (String(hit.item_name || "").toLowerCase() !== state.filterItemName.toLowerCase()) {
       return false;
@@ -91,8 +161,10 @@ export function renderFeed() {
         "badge mono " + dealScoreBadgeClass(hit.deal_score),
         fmtDealScore(hit.deal_score)
       );
-      dsBadge.title = "Deal Score";
+      dsBadge.title = "Deal Score — " + DEAL_SCORE_TIP;
+      dsBadge.setAttribute("aria-label", "Deal Score " + fmtDealScore(hit.deal_score) + ". " + DEAL_SCORE_TIP);
       nameLine.appendChild(dsBadge);
+      nameLine.appendChild(makeInfoTip(DEAL_SCORE_TIP, "info-tip-down"));
     }
     if (typeof hit.player_fit_score === "number" && Number.isFinite(hit.player_fit_score)) {
       const fitVal = Math.round(hit.player_fit_score);
@@ -190,6 +262,12 @@ export function upsertEvent(hit) {
   if (!hit || typeof hit !== "object") {
     return;
   }
+  if (state.filterLeague) {
+    const hitLeague = resolveHitLeague(hit);
+    if (hitLeague.toLowerCase() !== state.filterLeague.toLowerCase()) {
+      return;
+    }
+  }
   const key = hitKey(hit);
   const crossDedupe = !state.filterSearchId;
   const existingIdx = state.events.findIndex(function (item) {
@@ -218,16 +296,14 @@ export function upsertEvent(hit) {
 }
 
 export async function loadEvents() {
-  const params = new URLSearchParams();
-  if (state.filterItemName) {
-    params.set("item_name", state.filterItemName);
-  } else if (state.filterSearchId) {
-    params.set("search_id", state.filterSearchId);
-  }
-  params.set("min_tier", String(state.filterMinTier));
-  params.set("limit", "100");
   try {
-    const data = await apiJson("/api/events?" + params.toString());
+    const data = await fetchEvents({
+      searchId: state.filterSearchId,
+      itemName: state.filterItemName,
+      league: state.filterLeague,
+      minTier: state.filterMinTier,
+      limit: 100,
+    });
     state.events = Array.isArray(data) ? data : [];
     pruneExpandedKeys();
     renderFeed();

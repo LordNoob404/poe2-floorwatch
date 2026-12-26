@@ -11,8 +11,90 @@ import numpy as np
 from app.ml.pareto_parse import make_bucket_key
 
 _HIER_SHRINK_M = 5.0
+_HIER_SHRINK_M_Q50 = 5.0
+_HIER_SHRINK_M_Q20 = 8.0
+_HIER_SHRINK_M_SIGMA = 10.0
 _MIN_SIGMA = 0.03
 _SAFE_SHORT_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def weighted_quantile(
+    values: np.ndarray | list[float],
+    weights: np.ndarray | list[float] | None,
+    q: float,
+) -> float:
+    """Compute weighted quantile in [0, 1]; falls back to unweighted on empty/zero weights."""
+    vals = np.asarray(values, dtype=np.float64).ravel()
+    if vals.size == 0:
+        return 0.0
+    qf = min(1.0, max(0.0, float(q)))
+    if weights is None:
+        return float(np.quantile(vals, qf))
+    ws = np.asarray(weights, dtype=np.float64).ravel()
+    if ws.size != vals.size:
+        return float(np.quantile(vals, qf))
+    valid = np.isfinite(vals) & np.isfinite(ws) & (ws > 0.0)
+    if not np.any(valid):
+        finite_vals = vals[np.isfinite(vals)]
+        return float(np.quantile(finite_vals, qf)) if finite_vals.size else 0.0
+    v_f = vals[valid]
+    w_f = ws[valid]
+    total_w = float(np.sum(w_f))
+    if total_w <= 0.0:
+        return float(np.quantile(v_f, qf))
+    order = np.argsort(v_f, kind="mergesort")
+    v_s = v_f[order]
+    w_s = w_f[order]
+    cdf = (np.cumsum(w_s) - 0.5 * w_s) / total_w
+    return float(np.interp(qf, cdf, v_s))
+
+
+def weighted_median(
+    values: np.ndarray | list[float],
+    weights: np.ndarray | list[float] | None,
+) -> float:
+    """Compute weighted median; falls back to unweighted on empty/zero weights."""
+    return weighted_quantile(values, weights, 0.5)
+
+
+def weighted_pinball_loss(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    weights: np.ndarray | None = None,
+    quantile: float = 0.20,
+) -> float:
+    """Compute (optionally sample-weighted) pinball loss."""
+    yt = np.asarray(y_true, dtype=np.float64).ravel()
+    yp = np.asarray(y_pred, dtype=np.float64).ravel()
+    if yt.size == 0 or yp.size == 0:
+        return 0.0
+    diff = yt - yp
+    losses = np.where(diff >= 0.0, quantile * diff, (quantile - 1.0) * diff)
+    if weights is None:
+        return float(np.mean(losses))
+    ws = np.asarray(weights, dtype=np.float64).ravel()
+    if ws.size != losses.size:
+        return float(np.mean(losses))
+    valid = np.isfinite(losses) & np.isfinite(ws) & (ws > 0.0)
+    if not np.any(valid):
+        finite_losses = losses[np.isfinite(losses)]
+        return float(np.mean(finite_losses)) if finite_losses.size else 0.0
+    w_v = ws[valid]
+    w_sum = float(np.sum(w_v))
+    if w_sum <= 0.0:
+        return float(np.mean(losses[valid]))
+    return float(np.sum(w_v * losses[valid]) / w_sum)
+
+
+def weighted_mad_sigma(
+    abs_residuals: np.ndarray,
+    weights: np.ndarray | None = None,
+) -> float:
+    """Compute weighted MAD sigma (`1.4826 * weighted_median(|r|)`), floored at `_MIN_SIGMA`."""
+    arr = np.asarray(abs_residuals, dtype=np.float64).ravel()
+    if arr.size == 0:
+        return _MIN_SIGMA
+    return max(_MIN_SIGMA, 1.4826 * weighted_median(arr, weights))
 
 
 def model_artifact_path(models_dir: Path, search_id: str) -> Path:
@@ -44,25 +126,55 @@ def _bucket_hierarchy(
     return base_chain
 
 
+def _kish_n_eff(w_arr: np.ndarray) -> float:
+    """Compute Kish effective sample size (sum(w)^2 / sum(w^2)) for positive finite weights."""
+    valid = np.isfinite(w_arr) & (w_arr > 0.0)
+    if not np.any(valid):
+        return float(w_arr.size)
+    wv = w_arr[valid]
+    w_sum = float(np.sum(wv))
+    w_sq_sum = float(np.sum(wv * wv))
+    if w_sum <= 0.0 or w_sq_sum <= 0.0:
+        return float(wv.size)
+    return (w_sum * w_sum) / w_sq_sum
+
+
 def _fit_hierarchical_baselines(
     hier_lists: list[list[str]],
     y: np.ndarray,
-    m: float = _HIER_SHRINK_M,
+    m: float | None = None,
+    m_q20: float | None = None,
+    m_q50: float | None = None,
+    sample_weights: np.ndarray | None = None,
 ) -> tuple[float, float, dict[str, float], dict[str, float]]:
     """Empirical-Bayes hierarchical shrinkage of q20/q50 log-price baselines."""
-    global_q20 = float(np.quantile(y, 0.20))
-    global_q50 = float(np.quantile(y, 0.50))
+    eff_m_q20 = float(m_q20) if m_q20 is not None else (float(m) if m is not None else _HIER_SHRINK_M_Q20)
+    eff_m_q50 = float(m_q50) if m_q50 is not None else (float(m) if m is not None else _HIER_SHRINK_M_Q50)
+
+    sw_arr: np.ndarray | None = None
+    if sample_weights is not None:
+        cand = np.asarray(sample_weights, dtype=np.float64).ravel()
+        if cand.size == y.size:
+            sw_arr = cand
+
+    if sw_arr is not None:
+        global_q20 = weighted_quantile(y, sw_arr, 0.20)
+        global_q50 = weighted_quantile(y, sw_arr, 0.50)
+    else:
+        global_q20 = float(np.quantile(y, 0.20))
+        global_q50 = float(np.quantile(y, 0.50))
 
     max_depth = max((len(ch) for ch in hier_lists), default=1)
-    grouped_by_level: dict[int, dict[str, list[float]]] = {d: {} for d in range(max_depth)}
+    grouped_by_level: dict[int, dict[str, list[tuple[float, float]]]] = {d: {} for d in range(max_depth)}
     parent_map: dict[str, str] = {}
 
-    for chain, val in zip(hier_lists, y):
+    for idx, (chain, val) in enumerate(zip(hier_lists, y)):
         fval = float(val)
+        fw = float(sw_arr[idx]) if sw_arr is not None else 1.0
         clen = len(chain)
         for lvl, node in enumerate(chain):
             depth_from_root = clen - 1 - lvl
-            grouped_by_level.setdefault(depth_from_root, {}).setdefault(node, []).append(fval)
+            grouped_by_level.setdefault(depth_from_root, {}).setdefault(node, []).append((fval, fw))
             if lvl + 1 < clen:
                 parent_map[node] = chain[lvl + 1]
 
@@ -70,15 +182,31 @@ def _fit_hierarchical_baselines(
     hier_q50: dict[str, float] = {"__global__": global_q50}
 
     for depth_from_root in range(1, max_depth):
-        for node, vals in grouped_by_level.get(depth_from_root, {}).items():
+        for node, pairs in grouped_by_level.get(depth_from_root, {}).items():
             parent = parent_map.get(node, "__global__")
             parent_20 = hier_q20.get(parent, global_q20)
             parent_50 = hier_q50.get(parent, global_q50)
-            n = len(vals)
-            w = n / (n + m)
-            arr = np.asarray(vals, dtype=np.float64)
-            hier_q20[node] = w * float(np.quantile(arr, 0.20)) + (1.0 - w) * parent_20
-            hier_q50[node] = w * float(np.quantile(arr, 0.50)) + (1.0 - w) * parent_50
+            arr = np.asarray([p[0] for p in pairs], dtype=np.float64)
+            if sw_arr is not None:
+                w_arr = np.asarray([p[1] for p in pairs], dtype=np.float64)
+                n_eff = _kish_n_eff(w_arr)
+                nq20 = weighted_quantile(arr, w_arr, 0.20)
+                nq50 = weighted_quantile(arr, w_arr, 0.50)
+                s = max(0.25, weighted_mad_sigma(np.abs(arr - nq50), w_arr))
+            else:
+                n_eff = float(len(pairs))
+                nq20 = float(np.quantile(arr, 0.20))
+                nq50 = float(np.quantile(arr, 0.50))
+                s = max(0.25, 1.4826 * float(np.median(np.abs(arr - nq50))))
+            if m is None and n_eff >= 5.0:
+                m20_eff = max(0.5, eff_m_q20 / (1.0 + ((nq20 - parent_20) / s) ** 2))
+                m50_eff = max(0.5, eff_m_q50 / (1.0 + ((nq50 - parent_50) / s) ** 2))
+            else:
+                m20_eff, m50_eff = eff_m_q20, eff_m_q50
+            w20 = n_eff / (n_eff + m20_eff)
+            w50 = n_eff / (n_eff + m50_eff)
+            hier_q20[node] = w20 * nq20 + (1.0 - w20) * parent_20
+            hier_q50[node] = w50 * nq50 + (1.0 - w50) * parent_50
 
     return global_q20, global_q50, hier_q20, hier_q50
 
@@ -87,30 +215,44 @@ def _fit_hierarchical_sigmas(
     hier_lists: list[list[str]],
     abs_residuals: np.ndarray,
     global_oof_sigma: float,
-    m: float = _HIER_SHRINK_M,
+    m: float = _HIER_SHRINK_M_SIGMA,
+    sample_weights: np.ndarray | None = None,
 ) -> dict[str, float]:
     """Empirical-Bayes hierarchical shrinkage of per-bucket robust MAD OOF sigma."""
+    sw_arr: np.ndarray | None = None
+    if sample_weights is not None:
+        cand = np.asarray(sample_weights, dtype=np.float64).ravel()
+        if cand.size == abs_residuals.size:
+            sw_arr = cand
+
     max_depth = max((len(ch) for ch in hier_lists), default=1)
-    grouped_by_level: dict[int, dict[str, list[float]]] = {d: {} for d in range(max_depth)}
+    grouped_by_level: dict[int, dict[str, list[tuple[float, float]]]] = {d: {} for d in range(max_depth)}
     parent_map: dict[str, str] = {}
 
-    for chain, r in zip(hier_lists, abs_residuals):
+    for idx, (chain, r) in enumerate(zip(hier_lists, abs_residuals)):
         fr = float(r)
+        fw = float(sw_arr[idx]) if sw_arr is not None else 1.0
         clen = len(chain)
         for lvl, node in enumerate(chain):
             depth_from_root = clen - 1 - lvl
-            grouped_by_level.setdefault(depth_from_root, {}).setdefault(node, []).append(fr)
+            grouped_by_level.setdefault(depth_from_root, {}).setdefault(node, []).append((fr, fw))
             if lvl + 1 < clen:
                 parent_map[node] = chain[lvl + 1]
 
     hier_sigma: dict[str, float] = {"__global__": max(_MIN_SIGMA, global_oof_sigma)}
     for depth_from_root in range(1, max_depth):
-        for node, vals in grouped_by_level.get(depth_from_root, {}).items():
+        for node, pairs in grouped_by_level.get(depth_from_root, {}).items():
             parent = parent_map.get(node, "__global__")
             p_sigma = hier_sigma.get(parent, global_oof_sigma)
-            n = len(vals)
-            w = n / (n + m)
-            node_sigma = max(_MIN_SIGMA, 1.4826 * float(np.median(np.asarray(vals, dtype=np.float64))))
+            arr = np.asarray([p[0] for p in pairs], dtype=np.float64)
+            if sw_arr is not None:
+                w_arr = np.asarray([p[1] for p in pairs], dtype=np.float64)
+                n_eff = _kish_n_eff(w_arr)
+                node_sigma = weighted_mad_sigma(arr, w_arr)
+            else:
+                n_eff = float(len(pairs))
+                node_sigma = max(_MIN_SIGMA, 1.4826 * float(np.median(arr)))
+            w = n_eff / (n_eff + m)
             hier_sigma[node] = max(_MIN_SIGMA, w * node_sigma + (1.0 - w) * p_sigma)
     return hier_sigma
 
@@ -144,4 +286,4 @@ def _build_mad_upper_cutoff(log_ps: list[float]) -> float:
     med = float(np.median(arr))
     mad = float(np.median(np.abs(arr - med)))
     scale = min(max(1.4826 * mad, 0.15), 0.90)
-    return med + 3.5 * scale
+    return max(float(np.quantile(arr, 0.95)), med + 3.5 * scale)

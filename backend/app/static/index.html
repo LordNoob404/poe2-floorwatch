@@ -40,6 +40,26 @@
             <span class="meta-label">Exalt</span>
             <span id="fx-exalt" class="fx-value mono">1.0 ex</span>
           </div>
+          <div class="fx-item">
+            <span class="meta-label">Regal</span>
+            <span id="fx-regal" class="fx-value mono">—</span>
+          </div>
+          <div class="fx-item">
+            <span class="meta-label">Alch</span>
+            <span id="fx-alch" class="fx-value mono">—</span>
+          </div>
+          <div class="fx-all-wrap">
+            <button id="btn-fx-all" type="button" class="btn btn-secondary btn-sm" aria-expanded="false" aria-controls="fx-all-panel">All FX</button>
+            <div id="fx-all-panel" class="fx-all-panel" role="region" aria-label="All cached FX rates" hidden>
+              <div class="fx-all-head">
+                <span class="fx-all-title">All Cached FX</span>
+                <span class="fx-all-sub">in Exalts</span>
+              </div>
+              <div id="fx-all-list" class="fx-all-list">
+                <span class="fx-all-sub">No FX rates loaded.</span>
+              </div>
+            </div>
+          </div>
           <span id="fx-provider" class="badge badge-neutral">no provider</span>
           <span id="fx-stale" class="status-pill status-ok">Fresh</span>
           <button id="btn-refresh-fx" type="button" class="btn btn-secondary btn-sm">Refresh FX</button>
@@ -84,6 +104,13 @@
           </div>
 
           <div class="filter-controls">
+            <label id="filter-league-wrap" class="filter-field" for="filter-league" hidden>
+              <span class="meta-label">League</span>
+              <select id="filter-league" class="select-input hidden" title="Filter feed by league" hidden>
+                <option value="">All leagues</option>
+              </select>
+            </label>
+
             <label class="filter-field" for="filter-watchlist">
               <span class="meta-label">Item / Search</span>
               <select id="filter-watchlist" class="select-input">
@@ -110,9 +137,9 @@
                 <th>Time / Listed</th>
                 <th>Item &amp; Base</th>
                 <th class="num">Listed</th>
-                <th class="num">Pareto Floor</th>
-                <th class="num">Model Floor</th>
-                <th class="num">Effective Floor</th>
+                <th class="num">Pareto Floor<span class="info-tip info-tip-down" tabindex="0" role="note" aria-label="About Pareto Floor" title="Order-book dominance floor: cheapest active listing in the same bucket with equal or better mod rolls." data-tip="Order-book dominance floor: cheapest active listing in the same bucket with equal or better mod rolls.">?</span></th>
+                <th class="num">Model Floor<span class="info-tip info-tip-down" tabindex="0" role="note" aria-label="About Model Floor" title="Quantile regression P20 floor: ML-estimated 20th-percentile price for this item's roll profile." data-tip="Quantile regression P20 floor: ML-estimated 20th-percentile price for this item's roll profile.">?</span></th>
+                <th class="num">Effective Floor<span class="info-tip info-tip-down info-tip-end" tabindex="0" role="note" aria-label="About Effective Floor" title="Conservative min consensus: uses the lower of Pareto Floor and Model Floor in dual mode so alerts require agreement with both." data-tip="Conservative min consensus: uses the lower of Pareto Floor and Model Floor in dual mode so alerts require agreement with both.">?</span></th>
                 <th class="num">Discount</th>
                 <th class="num">Savings</th>
                 <th class="num">Roll Top %</th>
@@ -137,6 +164,7 @@
           </div>
           <div class="wl-header-actions">
             <button id="btn-refresh-market" type="button" class="btn btn-secondary btn-sm">Refresh Market</button>
+            <button id="btn-open-picker" type="button" class="btn btn-secondary btn-sm">Item Picker</button>
             <button id="btn-open-import" type="button" class="btn btn-secondary btn-sm">Import JSON / CSV</button>
             <button id="btn-reload-watchlists" type="button" class="btn btn-secondary btn-sm">Reload</button>
           </div>
@@ -268,8 +296,17 @@
           </label>
           <label class="modal-field" for="import-text">
             <span class="meta-label">JSON / NDJSON / CSV Data</span>
-            <textarea id="import-text" class="modal-textarea" placeholder="Paste trade2 fetch JSON, normalized JSON array (with listing_id), NDJSON lines, or CSV rows..."></textarea>
+            <textarea id="import-text" class="modal-textarea" placeholder="Paste trade2 fetch JSON, normalized JSON/NDJSON, or CSV rows (listing_id optional)..."></textarea>
           </label>
+          <details class="import-help">
+            <summary>Schema reference (raw_fetch, normalized, csv)</summary>
+            <div class="import-help-body">
+              <div><strong>raw_fetch</strong>: PoE2 trade2 fetch JSON (<code>{"result":[...]}</code> or raw objects with <code>id</code>, <code>listing</code>, <code>item</code>).</div>
+              <div><strong>normalized</strong> (JSON array / NDJSON): required <code>item_name</code>, <code>price_amount</code>, <code>price_currency</code>; optional <code>listing_id</code>, <code>base_type</code>, <code>corrupted</code>, <code>socket_count</code>, <code>quality</code>, <code>ilvl</code>, <code>granted_skill_level</code>, <code>indexed_at</code>, <code>account_name</code>, <code>mods</code>.</div>
+              <div><strong>csv</strong> columns: <code>item_name,base_type,price_amount,price_currency,corrupted,socket_count,quality,ilvl,granted_skill_level,indexed_at,account_name,listing_id</code>.</div>
+              <div class="import-help-note">When <code>listing_id</code> is omitted on <code>normalized</code> or <code>csv</code> rows, it is auto-synthesized deterministically (<code>imp_&lt;sha256&gt;</code>) for duplicate protection.</div>
+            </div>
+          </details>
           <div id="import-status" class="import-status" role="status" aria-live="polite" hidden></div>
         </div>
         <div class="modal-footer">
@@ -277,6 +314,27 @@
           <button id="import-submit" type="submit" class="btn btn-primary btn-sm">Import Listings</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <div id="picker-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="picker-modal-title" hidden>
+    <div class="modal-dialog modal-dialog-wide">
+      <div class="modal-header">
+        <h2 id="picker-modal-title" class="modal-title">poe.ninja Item Picker</h2>
+        <button id="picker-close" type="button" class="modal-close" aria-label="Close item picker">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="modal-field" for="picker-search">
+          <span class="meta-label">Search cached uniques</span>
+          <input id="picker-search" type="search" class="modal-input" placeholder="Type unique name (e.g. Pillar, Alpha's Howl, Ingenuity)..." autocomplete="off" />
+        </label>
+        <div id="picker-status" class="picker-status" role="status" aria-live="polite" hidden></div>
+        <div id="picker-list" class="picker-list"></div>
+      </div>
+      <div class="modal-footer">
+        <span class="picker-hint">Click a band link to open a pre-filtered securable PoE2 trade search.</span>
+        <button id="picker-cancel" type="button" class="btn btn-secondary btn-sm">Close</button>
+      </div>
     </div>
   </div>
 

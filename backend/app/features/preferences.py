@@ -6,6 +6,7 @@ import json
 import math
 from typing import Any
 
+from app.features.corruption import classify_corrupted_rolls, effective_vaal_bounds
 from app.schemas import ExtractedItem
 from app.schemas_v2 import DesiredPref
 
@@ -129,6 +130,11 @@ def compute_player_fit(
 
     cand_vals = {p.target: resolve_extracted_value(extracted, p.target) for p in prefs}
     exact_bounds = {p.target: _extract_exact_bounds(extracted, p.target) for p in prefs}
+    over_c, under_c, _ = classify_corrupted_rolls(
+        extracted.corrupted, extracted.mod_values, extracted.mod_bounds,
+        extracted.explicit_stat_hashes, polarity_overrides,
+    )
+    has_vaal_oob = bool(extracted.corrupted and (over_c + under_c) > 0)
     need_emp = {p.target for p in prefs if exact_bounds.get(p.target) is None}
     emp_bounds: dict[str, tuple[float, float]] = {}
     if need_emp:
@@ -177,6 +183,8 @@ def compute_player_fit(
             if bounds is None:
                 score_01 = 1.0 if (min_v is None or _meets_min(val, min_v, pol)) else 0.0
             else:
+                if has_vaal_oob and exact_bounds.get(t) is not None:
+                    bounds = effective_vaal_bounds(bounds[0], bounds[1], val)
                 score_01 = _score_value(val, bounds[0], bounds[1], pol, min_v)
 
         weighted_sum += w * score_01

@@ -521,7 +521,7 @@ def test_import_raw_normalized_csv_dedup_quarantine_and_zero_alerts(tmp_path: Pa
             }
             for i in range(20)
         ] + [
-            {"listing_id": "", "item_name": "Bad", "price_amount": 5.0, "price_currency": "exalted"},
+            {"listing_id": "", "item_name": "", "price_amount": 5.0, "price_currency": "exalted"},
             {"listing_id": "n-bad", "item_name": "Bad", "price_amount": 0.0, "price_currency": "exalted"},
         ]
         r2 = client.post("/api/listings/import", json={

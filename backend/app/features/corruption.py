@@ -58,8 +58,6 @@ def classify_corrupted_rolls(
         hi = float(raw_b[1])
         if lo > hi:
             lo, hi = hi, lo
-        if hi <= lo:
-            continue
         raw_v = mvals[h]
         if isinstance(raw_v, bool) or not isinstance(raw_v, (int, float)):
             continue

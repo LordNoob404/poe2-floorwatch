@@ -8,8 +8,20 @@ const GATE_MODES = [
   ["fit_and_deal", "Fit & Deal"],
   ["require_desired_mins", "Require Desired Mins"],
 ];
-const FOCUS_TIP = "Opt-in: gently up-weights training loss 1.5x on matching rows without biasing price";
-const NET_RUNE_TIP = "Train using net price after 80% socketed rune value";
+const DESIRED_TIP = "Layer B personal fit score vs objective P20/P50 market floors: ranks listings by your pinned mods without distorting market price estimates.";
+const GATE_MODE_TIP = "market_only: alert on objective deals alone. fit_and_deal: also require Min Fit Score. require_desired_mins: block alerts unless every required mod meets its minimum.";
+const FOCUS_TIP = "Opt-in: gently up-weights training loss 1.5x on listings matching your desired mods so the model is sharper there without biasing price.";
+const NET_RUNE_TIP = "Subtracts 80% of socketed rune/soul-core market value from listing price before training and comparison for fairer item-only valuations.";
+
+export function makeInfoTip(text, extraCls) {
+  const tip = el("span", "info-tip" + (extraCls ? " " + extraCls : ""), "?");
+  tip.tabIndex = 0;
+  tip.setAttribute("role", "note");
+  tip.setAttribute("aria-label", text);
+  tip.title = text;
+  tip.setAttribute("data-tip", text);
+  return tip;
+}
 
 function fmtWeight(w) {
   const n = Number(w);
@@ -26,12 +38,12 @@ function patchConfig(searchId, patch) {
 
 function makeCheckbox(text, checked, tooltip, onChange) {
   const label = el("label", "checkbox-label");
-  if (tooltip) label.title = tooltip;
   const input = document.createElement("input");
   input.type = "checkbox";
   input.checked = Boolean(checked);
   input.addEventListener("change", () => onChange(Boolean(input.checked), input));
   label.append(input, el("span", "", text));
+  if (tooltip) label.appendChild(makeInfoTip(tooltip));
   return label;
 }
 
@@ -69,7 +81,9 @@ export function buildDesiredEditor(wl, onUpdated) {
   const prefs = Array.isArray(cfg.desired_prefs) ? cfg.desired_prefs : [];
   const box = el("section", "desired-editor");
   const head = el("div", "desired-head");
-  head.appendChild(el("span", "desired-title", "Desired Mods & Fit Gate"));
+  const titleWrap = el("span", "label-with-tip");
+  titleWrap.append(el("span", "desired-title", "Desired Mods & Fit Gate"), makeInfoTip(DESIRED_TIP));
+  head.appendChild(titleWrap);
   if (prefs.length > 0) head.appendChild(el("span", "count-pill mono", `${prefs.length} pinned`));
   box.appendChild(head);
 
@@ -89,7 +103,9 @@ export function buildDesiredEditor(wl, onUpdated) {
 
   const controls = el("div", "desired-controls");
   const modeWrap = el("label", "input-label");
-  modeWrap.appendChild(el("span", "", "Alert Gate Mode"));
+  const modeLabel = el("span", "label-with-tip");
+  modeLabel.append(el("span", "", "Alert Gate Mode"), makeInfoTip(GATE_MODE_TIP));
+  modeWrap.appendChild(modeLabel);
   const modeSel = el("select", "select-input");
   GATE_MODES.forEach(([val, label]) => {
     const opt = el("option", "", label);

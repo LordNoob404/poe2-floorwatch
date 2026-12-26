@@ -12,7 +12,13 @@ import numpy as np
 from scipy.stats import spearmanr
 
 from app.features.corruption import classify_corrupted_rolls
-from app.ml.hierarchy import _HIER_SHRINK_M, _fit_hierarchical_baselines, _lookup_baselines
+from app.ml.hierarchy import (
+    _MIN_SIGMA,
+    _fit_hierarchical_baselines,
+    _fit_hierarchical_sigmas,
+    _lookup_baselines,
+    _lookup_hierarchical,
+)
 from app.schemas import ExtractedItem
 
 _DRAWBACK_KEYWORDS: tuple[str, ...] = ("reduced", "less", "slower", "damage taken", "cost", "penalty", "minus")
@@ -21,11 +27,16 @@ _AFFIX_KEYS: tuple[str, ...] = ("open_prefixes", "open_suffixes")
 _PSEUDO_KEYS: tuple[str, ...] = ("total_ele_res", "total_all_res", "total_attributes")
 _ALL_EXTRA_KEYS: tuple[str, ...] = (
     *_LOCAL_STAT_KEYS, *_AFFIX_KEYS, *_PSEUDO_KEYS,
-    "socketed_rune_count", "corrupted_over_rolls", "corrupted_under_rolls",
+    "socketed_rune_count", "empty_socket_count", "socketed_value_exalt",
+    "corrupted_over_rolls", "corrupted_under_rolls",
 )
-_POSITIVE_EXTRA_KEYS: frozenset[str] = frozenset((*_LOCAL_STAT_KEYS, *_PSEUDO_KEYS, "corrupted_over_rolls"))
+_POSITIVE_EXTRA_KEYS: frozenset[str] = frozenset(
+    (*_LOCAL_STAT_KEYS, *_PSEUDO_KEYS, "socketed_value_exalt", "corrupted_over_rolls")
+)
 _NEGATIVE_EXTRA_KEYS: frozenset[str] = frozenset(("corrupted_under_rolls",))
 _SOLD_WEIGHT_MULT = 2.5
+_MOD_WEIGHT_PRIOR = 0.25
+_MOD_WEIGHT_PSEUDOCOUNT = 20.0
 
 
 def _extract_extra_value(
@@ -42,6 +53,13 @@ def _extract_extra_value(
         val = src.get(key) if isinstance(src, dict) else 0.0
     elif key == "socketed_rune_count":
         val = feats.get("socketed_rune_count", 0)
+    elif key == "empty_socket_count":
+        val = feats.get("empty_socket_count", 0)
+    elif key == "socketed_value_exalt":
+        val = feats.get("socketed_value_exalt")
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val)) and float(val) > 0.0:
+            return math.log1p(float(val))
+        return 0.0
     elif key in ("corrupted_over_rolls", "corrupted_under_rolls"):
         over, under, _ = classify_corrupted_rolls(
             bool(feats.get("corrupted", False)),
@@ -148,7 +166,11 @@ def _row_to_vector(
     return vec
 
 
-def _candidate_to_vector(bundle: dict[str, Any], candidate: ExtractedItem) -> np.ndarray:
+def _candidate_to_vector(
+    bundle: dict[str, Any],
+    candidate: ExtractedItem,
+    socketed_value_exalt: float | None = None,
+) -> np.ndarray:
     n_stats: int = bundle["n_stats"]
     n_enchants: int = bundle["n_enchants"]
     n_features: int = bundle["n_features"]
@@ -179,11 +201,14 @@ def _candidate_to_vector(bundle: dict[str, Any], candidate: ExtractedItem) -> np
     x[0, other_idx] = 1.0 if has_other else 0.0
 
     if extra_feature_keys:
+        eff_sock_val = socketed_value_exalt if socketed_value_exalt is not None else candidate.socketed_value_exalt
         feats_dict = {
             "corrupted": candidate.corrupted, "mod_values": candidate.mod_values,
             "mod_bounds": candidate.mod_bounds, "explicit_stat_hashes": candidate.explicit_stat_hashes,
             "local_stats": candidate.local_stats, "affix_counts": candidate.affix_counts,
             "pseudo_stats": candidate.pseudo_stats, "socketed_rune_count": candidate.socketed_rune_count,
+            "empty_socket_count": candidate.empty_socket_count,
+            "socketed_value_exalt": eff_sock_val,
         }
         bundle_pol = bundle.get("polarity_overrides")
         for j, ek in enumerate(extra_feature_keys):
@@ -233,7 +258,9 @@ def compute_feature_schema_and_weights(
     sample_weights = np.empty(n_samples, dtype=np.float64)
     bkeys: list[str] = []
     hier_lists: list[list[str]] = []
-    decay_k = math.log(2.0) / 48.0
+    median_age = float(np.median([r[2] for r in clean_rows])) if clean_rows else 48.0
+    half_life = min(168.0, max(48.0, median_age))
+    decay_k = math.log(2.0) / half_life
 
     for i, (feats, price, age_hours, bkey, hier_chain, estimated_sold, account_name) in enumerate(clean_rows):
         X[i] = _row_to_vector(
@@ -249,22 +276,39 @@ def compute_feature_schema_and_weights(
         hier_lists.append(hier_chain)
     y = np.log(prices)
 
-    global_q20, global_q50, hier_q20, hier_q50 = _fit_hierarchical_baselines(hier_lists, y, m=_HIER_SHRINK_M)
+    global_q20, global_q50, hier_q20, hier_q50 = _fit_hierarchical_baselines(
+        hier_lists, y, sample_weights=sample_weights
+    )
     final_base_20, final_base_50 = _lookup_baselines(hier_lists, global_q20, global_q50, hier_q20, hier_q50)
-    residuals_50 = y - final_base_50
+    raw_res = y - final_base_50
+    global_res_sigma = max(_MIN_SIGMA, 1.4826 * float(np.median(np.abs(raw_res)))) if raw_res.size else _MIN_SIGMA
+    hier_res_sigma = _fit_hierarchical_sigmas(
+        hier_lists, np.abs(raw_res), global_res_sigma, sample_weights=sample_weights
+    )
+    std_residuals_50 = np.asarray(
+        [raw_res[i] / max(_MIN_SIGMA, _lookup_hierarchical(hier_lists[i], hier_res_sigma, global_res_sigma)) for i in range(n_samples)],
+        dtype=np.float64,
+    )
 
     mod_weights: dict[str, float] = {}
     negative_mod_warnings: list[str] = []
+    drawback_mod_hashes: set[str] = set()
     stat_monotone: list[int] = []
     for h in stat_hashes:
         col = X[:, stat_hash_index[h]]
-        valid = np.isfinite(col) & np.isfinite(residuals_50)
+        valid = np.isfinite(col) & np.isfinite(std_residuals_50)
         n_valid = int(np.sum(valid))
         corr: float | None = None
-        if n_valid >= 5 and float(np.ptp(col[valid])) > 0.0 and float(np.ptp(residuals_50[valid])) > 0.0:
-            raw_corr = float(spearmanr(col[valid], residuals_50[valid]).statistic)
+        if n_valid >= 5 and float(np.ptp(col[valid])) > 0.0 and float(np.ptp(std_residuals_50[valid])) > 0.0:
+            raw_corr = float(spearmanr(col[valid], std_residuals_50[valid]).statistic)
             corr = raw_corr if math.isfinite(raw_corr) else None
-        mod_weights[h] = max(0.1, abs(corr)) if corr is not None else 1.0
+        if corr is not None:
+            shrunk_w = (n_valid / (n_valid + _MOD_WEIGHT_PSEUDOCOUNT)) * abs(corr) + (
+                _MOD_WEIGHT_PSEUDOCOUNT / (n_valid + _MOD_WEIGHT_PSEUDOCOUNT)
+            ) * _MOD_WEIGHT_PRIOR
+            mod_weights[h] = max(0.05, shrunk_w)
+        else:
+            mod_weights[h] = _MOD_WEIGHT_PRIOR
         override = polarities.get(h)
         is_drawback = any(kw in mod_labels_map.get(h, "").lower() for kw in _DRAWBACK_KEYWORDS)
         if override == "lower":
@@ -272,10 +316,12 @@ def compute_feature_schema_and_weights(
         elif override == "higher":
             stat_monotone.append(1)
         elif is_drawback:
+            drawback_mod_hashes.add(h)
             stat_monotone.append(-1 if (corr is None or corr <= 0.05) else 0)
         elif n_valid >= 10 and corr is not None and corr < -0.25:
             stat_monotone.append(0)
             negative_mod_warnings.append(h)
+            drawback_mod_hashes.add(h)
         else:
             stat_monotone.append(1)
 
@@ -293,5 +339,6 @@ def compute_feature_schema_and_weights(
         "hier_q20": hier_q20, "hier_q50": hier_q50,
         "final_base_20": final_base_20, "final_base_50": final_base_50,
         "mod_weights": mod_weights, "negative_mod_warnings": negative_mod_warnings,
+        "drawback_mod_hashes": sorted(drawback_mod_hashes),
         "monotonic_cst": monotonic_cst,
     }

@@ -14,6 +14,19 @@ import {
 import { state } from "./state.js";
 import { toggleModPolarity } from "./watchlists.js";
 
+export const DEAL_SCORE_TIP = "Composite 0–100 score combining discount vs floor, absolute savings, roll quality percentile, and signal strength. Higher is better.";
+export const SNR_TIP = "Signal-to-noise ratio in bucket σ (standard deviation) units: how far below the floor a price sits relative to typical market spread.";
+
+export function makeInfoTip(text, extraCls) {
+  const tip = el("span", "info-tip" + (extraCls ? " " + extraCls : ""), "?");
+  tip.tabIndex = 0;
+  tip.setAttribute("role", "note");
+  tip.setAttribute("aria-label", text);
+  tip.title = text;
+  tip.setAttribute("data-tip", text);
+  return tip;
+}
+
 export function buildModRow(mod, hit) {
   const item = el("div", "mod-item");
   const header = el("div", "mod-header");
@@ -77,9 +90,15 @@ export function buildModRow(mod, hit) {
   return item;
 }
 
-export function buildDiagBox(label, valueText) {
+export function buildDiagBox(label, valueText, tipText) {
   const box = el("div", "diag-box");
-  box.appendChild(el("span", "meta-label", label));
+  if (tipText) {
+    const lbl = el("span", "meta-label label-with-tip");
+    lbl.append(el("span", "", label), makeInfoTip(tipText));
+    box.appendChild(lbl);
+  } else {
+    box.appendChild(el("span", "meta-label", label));
+  }
   box.appendChild(el("span", "diag-val mono", valueText));
   return box;
 }
@@ -155,7 +174,7 @@ export function buildDetailRow(hit) {
 
   const ageInfo = fmtListingAge(hit.indexed_at, hit.listing_age_hours);
   const diagGrid = el("div", "diag-grid");
-  diagGrid.appendChild(buildDiagBox("Deal Score", fmtDealScore(hit.deal_score)));
+  diagGrid.appendChild(buildDiagBox("Deal Score", fmtDealScore(hit.deal_score), DEAL_SCORE_TIP));
   diagGrid.appendChild(buildDiagBox("Listed Age", ageInfo.text));
   diagGrid.appendChild(buildDiagBox("Model P50 Fair Value", fmtExalt(hit.model_median_exalt)));
   diagGrid.appendChild(buildDiagBox("Expected Profit (P50)", fmtSignedExalt(hit.expected_profit_exalt)));
@@ -163,7 +182,7 @@ export function buildDetailRow(hit) {
   diagGrid.appendChild(buildDiagBox("Ex / 10k Gold", fmtExalt(hit.exalt_per_10k_gold)));
   diagGrid.appendChild(buildDiagBox("Weighted Roll Top %", fmtTopPct(hit.weighted_roll_top_pct)));
   diagGrid.appendChild(buildDiagBox("Spread %", fmtPctFraction(hit.spread_ratio)));
-  diagGrid.appendChild(buildDiagBox("SNR (σ)", fmtSigma(hit.snr_sigma)));
+  diagGrid.appendChild(buildDiagBox("SNR (σ)", fmtSigma(hit.snr_sigma), SNR_TIP));
   diagGrid.appendChild(buildDiagBox("Bucket σ", fmtNum(hit.bucket_sigma, 3)));
   metaCol.appendChild(diagGrid);
 

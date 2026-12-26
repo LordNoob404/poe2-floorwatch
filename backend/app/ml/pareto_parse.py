@@ -17,6 +17,8 @@ _TOLERANCE_FRAC = 0.02
 _SOFT_UTILITY_FRAC = 0.95
 _OUTLIER_TRIM_MIN_SELECTED = 5
 _OUTLIER_TRIM_RATIO = 0.65
+_DOUBLE_OUTLIER_TRIM_MIN_SELECTED = 8
+_DOUBLE_OUTLIER_TRIM_RATIO = 0.45
 
 
 @dataclass(slots=True)
@@ -35,6 +37,7 @@ class _ParsedListing:
     identified: bool = True
     empty_socket_count: int = 0
     socketed_value_exalt: float | None = None
+    net_price_exalt: float | None = None
 
 
 def make_bucket_key(
@@ -187,6 +190,20 @@ def parse_listing_for_pareto(row: dict[str, Any]) -> _ParsedListing | None:
         and float(raw_sock_val) >= 0.0
         else None
     )
+    raw_net = row.get("net_price_exalt")
+    if raw_net is None:
+        raw_net = feats.get("net_price_exalt")
+    if (
+        isinstance(raw_net, (int, float))
+        and not isinstance(raw_net, bool)
+        and math.isfinite(float(raw_net))
+        and float(raw_net) >= 0.0
+    ):
+        net_price_exalt: float | None = float(raw_net)
+    elif socketed_value_exalt is not None:
+        net_price_exalt = max(0.0, price_exalt - 0.8 * socketed_value_exalt)
+    else:
+        net_price_exalt = None
 
     return _ParsedListing(
         listing_id=row_id,
@@ -203,7 +220,14 @@ def parse_listing_for_pareto(row: dict[str, Any]) -> _ParsedListing | None:
         identified=bool(feats.get("identified", True)),
         empty_socket_count=empty_socket_count,
         socketed_value_exalt=socketed_value_exalt,
+        net_price_exalt=net_price_exalt,
     )
+
+
+def _effective_price(c: _ParsedListing, use_net: bool = False) -> float:
+    if use_net and c.net_price_exalt is not None and c.net_price_exalt > 0.0:
+        return float(c.net_price_exalt)
+    return float(c.price_exalt)
 
 
 def _dedup_by_seller(selected: list[_ParsedListing]) -> list[_ParsedListing]:
@@ -221,14 +245,27 @@ def _dedup_by_seller(selected: list[_ParsedListing]) -> list[_ParsedListing]:
     return deduped
 
 
-def _robust_floor(selected: list[_ParsedListing]) -> tuple[float, bool]:
-    """Return 1-outlier-resistant floor price and whether the lowest listing was trimmed."""
-    if (
-        len(selected) >= _OUTLIER_TRIM_MIN_SELECTED
-        and selected[0].price_exalt < _OUTLIER_TRIM_RATIO * selected[1].price_exalt
-    ):
-        return (float(selected[1].price_exalt), True)
-    return (float(selected[0].price_exalt), False)
+def _robust_floor(selected: list[_ParsedListing], use_net: bool = False) -> tuple[float, bool]:
+    """Return 1- or 2-outlier-resistant floor price and whether low listing(s) were trimmed."""
+    p0 = _effective_price(selected[0], use_net)
+    if len(selected) >= _DOUBLE_OUTLIER_TRIM_MIN_SELECTED:
+        p1 = _effective_price(selected[1], use_net)
+        p2 = _effective_price(selected[2], use_net)
+        p3 = _effective_price(selected[3], use_net)
+        # Double-trim only when p0 & p1 are clustered snipes and p2 & p3 form a tight cluster.
+        if (
+            p0 > 0.0
+            and p1 <= 1.5 * p0
+            and p1 < _DOUBLE_OUTLIER_TRIM_RATIO * p2
+            and p2 > 0.0
+            and p3 <= 1.5 * p2
+        ):
+            return (p2, True)
+    if len(selected) >= _OUTLIER_TRIM_MIN_SELECTED:
+        p1 = _effective_price(selected[1], use_net)
+        if p0 < _OUTLIER_TRIM_RATIO * p1:
+            return (p1, True)
+    return (p0, False)
 
 
 def _norm_roll(val: float, lo: float, hi: float, polarity: str) -> float:

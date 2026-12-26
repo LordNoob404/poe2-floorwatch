@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -50,6 +51,16 @@ class _ModAcc:
     mod_values: dict[str, float] = field(default_factory=dict)
     mod_bounds: dict[str, tuple[float, float]] = field(default_factory=dict)
     mod_labels: dict[str, str] = field(default_factory=dict)
+    corrupted: bool = False
+    stat_label_lookup: Callable[[str], str | None] | None = None
+
+    def lookup_template(self, stat_hash: str) -> str | None:
+        if self.stat_label_lookup is None:
+            return None
+        try:
+            return self.stat_label_lookup(stat_hash)
+        except Exception:
+            return None
 
     def record(self, bucket: str, stat_hash: str, vals: list[float], label: str) -> None:
         if vals:
@@ -102,14 +113,21 @@ def _pair_dict_mod_lines(
     used_hashes: set[str] = set()
     for pos, (stat_hash, indices) in enumerate(hash_entries):
         matched: list[dict[str, Any]] = []
-        seen_idx: set[int] = set()
-        for idx in indices:
-            if idx not in seen_idx and 0 <= idx < len(lines) and isinstance(lines[idx], dict):
-                seen_idx.add(idx)
-                matched.append(lines[idx])
-        if not matched and stat_hash in by_hash:
-            matched.extend(by_hash[stat_hash])
-        if not matched and 0 <= pos < len(lines) and isinstance(lines[pos], dict):
+        # Prefer the dict mod's own hash field first (GGG indices can be reversed on multi-enchants).
+        if stat_hash in by_hash:
+            matched.extend(md for md in by_hash[stat_hash] if id(md) not in used_ids)
+        if not matched:
+            seen_idx: set[int] = set()
+            for idx in indices:
+                if (
+                    idx not in seen_idx
+                    and 0 <= idx < len(lines)
+                    and isinstance(lines[idx], dict)
+                    and id(lines[idx]) not in used_ids
+                ):
+                    seen_idx.add(idx)
+                    matched.append(lines[idx])
+        if not matched and 0 <= pos < len(lines) and isinstance(lines[pos], dict) and id(lines[pos]) not in used_ids:
             matched.append(lines[pos])
         used_ids.update(id(md) for md in matched)
         used_hashes.add(stat_hash)
@@ -142,7 +160,12 @@ def _extract_dict_bucket(
         for md in matched:
             desc = md.get("description") if isinstance(md.get("description"), str) and md["description"].strip() else md.get("text")
             if isinstance(desc, str) and desc.strip():
-                val, label = _parse_mod_line(desc, bounds=resolved)
+                val, label = _parse_mod_line(
+                    desc,
+                    bounds=resolved,
+                    corrupted=acc.corrupted,
+                    stat_template=acc.lookup_template(stat_hash),
+                )
                 if val is not None:
                     vals.append(val)
                 if not first_label and label:
@@ -177,7 +200,12 @@ def _extract_str_bucket(
             matched.append(lines[pos])
         vals, first_label = [], ""
         for lt in matched:
-            val, label = _parse_mod_line(lt, bounds=resolved)
+            val, label = _parse_mod_line(
+                lt,
+                bounds=resolved,
+                corrupted=acc.corrupted,
+                stat_template=acc.lookup_template(stat_hash),
+            )
             if val is not None:
                 vals.append(val)
             if not first_label and label:
@@ -187,6 +215,9 @@ def _extract_str_bucket(
 
 class PoE2FeatureExtractor:
     """Extracts structural cliffs, numeric mod rolls, and metadata from PoE2 trade2 entries."""
+
+    def __init__(self, stat_label_lookup: Callable[[str], str | None] | None = None) -> None:
+        self._stat_label_lookup = stat_label_lookup
 
     def extract(self, entry: dict[str, Any], now: datetime | None = None) -> ExtractedItem:
         now_dt = datetime.now(timezone.utc) if now is None else (now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc))
@@ -215,7 +246,15 @@ class PoE2FeatureExtractor:
         affix_counts: dict[str, int] = {}
         if saw_tier or rarity == "rare":
             _store_affixes(affix_counts, rarity, pref, suff)
-        acc = _ModAcc(rarity, saw_tier, affix_counts, [h for h, _ in _parse_hash_entries(hashes_root.get("enchant"))])
+        is_corrupted = bool(item.get("corrupted", False))
+        acc = _ModAcc(
+            rarity,
+            saw_tier,
+            affix_counts,
+            [h for h, _ in _parse_hash_entries(hashes_root.get("enchant"))],
+            corrupted=is_corrupted,
+            stat_label_lookup=self._stat_label_lookup,
+        )
 
         for bucket, line_key in _MOD_BUCKETS:
             hash_entries = _parse_hash_entries(hashes_root.get(bucket))

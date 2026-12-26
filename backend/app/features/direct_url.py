@@ -10,6 +10,8 @@ import re
 from typing import Any, Mapping
 from urllib.parse import quote, unquote, urlparse
 
+from app.fx.slugs import canonicalize_slug
+
 _POE_HOST_RE = re.compile(r"^(?:[a-z0-9-]+\.)?pathofexile2?\.com$", re.IGNORECASE)
 _LEAGUE_PATH_RE = re.compile(r"^/trade2?/search/(?:poe2/)?([^/?#]+)", re.IGNORECASE)
 _CURRENCY_SLUG_RE = re.compile(r"^[a-z0-9-]+$")
@@ -142,7 +144,9 @@ def build_direct_trade_url(
     if acct_clean:
         trade_filters["account"] = {"input": acct_clean}
     if _is_num(price_amount) and price_currency and isinstance(price_currency, str):
-        fv, slug = float(price_amount), price_currency.strip().lower()
+        fv = float(price_amount)
+        raw_slug = price_currency.strip().lower()
+        slug = canonicalize_slug(price_currency) or raw_slug
         if math.isfinite(fv) and fv > 0.0 and _CURRENCY_SLUG_RE.match(slug):
             amt: int | float = int(fv) if fv.is_integer() else fv
             trade_filters["price"] = {"option": slug, "min": amt, "max": amt}

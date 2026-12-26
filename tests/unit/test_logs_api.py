@@ -128,7 +128,7 @@ def test_repo_app_logs_pruning_and_clear(tmp_path: Path) -> None:
 
 
 def test_logs_api_roundtrip_filters_sse_and_clamping(tmp_path: Path) -> None:
-    app = create_app(db_path=tmp_path / "api.db", enable_startup_fx_refresh=False)
+    app = create_app(db_path=tmp_path / "api.db", models_dir=tmp_path / "models", enable_startup_fx_refresh=False)
     with TestClient(app) as client:
         sse_bus: SSEEventBus = app.state.sse_bus
         queue = sse_bus.subscribe()
@@ -228,7 +228,7 @@ def test_python_log_handler_forwarding_persistence_and_cleanup(tmp_path: Path) -
     before_fw = list(fw_logger.handlers)
     before_app = list(app_logger.handlers)
 
-    app = create_app(db_path=tmp_path / "handler.db", enable_startup_fx_refresh=False)
+    app = create_app(db_path=tmp_path / "handler.db", models_dir=tmp_path / "models", enable_startup_fx_refresh=False)
     with TestClient(app) as client:
         logging.getLogger("floorwatch.fx").info("fx loaded POESESSID=abc123")
         logging.getLogger("floorwatch.debugnoise").info("noisy info only")
