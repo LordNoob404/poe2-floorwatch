@@ -12,6 +12,7 @@ backend/data/*.db-shm
 backend/data/*.db-wal
 backend/data/backups/
 backend/data/models/*.pkl
+backend/data/models/*.lifecycle.json
 backend/app/alerts/sounds/*.wav
 
 # Environment / secrets
