@@ -1,0 +1,96 @@
+---
+title: "PoE2 FloorWatch — Offline Statistical Lab (Phase 3 R Report)"
+output:
+  html_document:
+    theme: darkly
+    toc: true
+    toc_float: true
+    self_contained: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE, fig.width = 9, fig.height = 5)
+library(dplyr)
+library(ggplot2)
+library(plotly)
+library(knitr)
+
+snap_dir <- if (file.exists("../snapshots/latest/listings.csv")) "../snapshots/latest" else "studies/snapshots/latest"
+out_dir  <- if (dir.exists("output")) "output" else "studies/r/output"
+
+listings <- read.csv(file.path(snap_dir, "listings.csv"), stringsAsFactors = FALSE)
+mods_long <- read.csv(file.path(snap_dir, "mods_long.csv"), stringsAsFactors = FALSE)
+```
+
+## Snapshot Overview
+
+```{r overview}
+listings %>%
+  group_by(item_name, item_group) %>%
+  summarise(
+    n_listings = n(),
+    n_buckets = n_distinct(bucket_key),
+    median_ex = round(median(price_exalt, na.rm = TRUE), 1),
+    p20_ex = round(quantile(price_exalt, 0.20, na.rm = TRUE), 1),
+    fast_gone = sum(lifecycle_status %in% c("gone_verified", "removed_fast")),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(n_listings)) %>%
+  kable()
+```
+
+## Study 1: Quantile GAMs, Linear QR & Quantile Forests
+
+```{r study1-table}
+cv_path <- file.path(out_dir, "01_cv_comparison.csv")
+if (file.exists(cv_path)) {
+  read.csv(cv_path) %>% mutate(across(where(is.numeric), ~ round(.x, 4))) %>% kable()
+}
+```
+
+### Interactive Explorer: Threaded Light Corruption Cliff (Hover for `listing_id`)
+
+```{r study1-plotly}
+tl_mods <- mods_long %>%
+  filter(item_group == "unique:threaded light", stat_hash == "explicit.stat_2412053423") %>%
+  select(listing_id, spell_dmg = value, is_over_roll)
+
+tl <- listings %>%
+  filter(item_group == "unique:threaded light", identified == 1, is.finite(price_exalt), age_hours <= 336) %>%
+  inner_join(tl_mods, by = "listing_id") %>%
+  mutate(
+    state = ifelse(corrupted == 1, paste0("Corrupted (", vaal_regime, ")"), "Clean"),
+    tip = paste0("ID: ", substr(listing_id, 1, 12), "<br>Spell Dmg: ", spell_dmg, "%<br>Price: ", round(price_exalt, 1), " ex<br>Bucket: ", bucket_key)
+  )
+
+p <- ggplot(tl, aes(x = spell_dmg, y = price_exalt, color = state, text = tip)) +
+  geom_jitter(width = 0.16, alpha = 0.55, size = 1.8) +
+  scale_y_log10() +
+  labs(x = "#% Spell Damage per 10 Spirit", y = "Price (Exalted Orbs, log10)") +
+  theme_minimal()
+
+ggplotly(p, tooltip = "text")
+```
+
+## Study 2: Heavy-Tail Student-$t$ Hierarchy (`glmmTMB`)
+
+```{r study2-table}
+ht_path <- file.path(out_dir, "02_heavy_tail_comparison.csv")
+if (file.exists(ht_path)) {
+  read.csv(ht_path) %>% kable()
+}
+```
+
+## Study 3: Clearing-Time Survival & Discount Frontier
+
+```{r study3-table}
+sv_path <- file.path(out_dir, "03_clearing_probabilities.csv")
+if (file.exists(sv_path)) {
+  read.csv(sv_path) %>% kable()
+}
+```
+
+```{r study3-img}
+km_img <- file.path(out_dir, "03_km_survival_by_discount.png")
+if (file.exists(km_img)) knitr::include_graphics(km_img)
+```

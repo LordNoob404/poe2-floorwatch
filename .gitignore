@@ -26,3 +26,10 @@ Thumbs.db
 web-ext-artifacts/
 *.xpi
 extension/.amo-upload-uuid
+
+# Offline statistical lab snapshots & RStudio artifacts
+studies/snapshots/
+studies/r/output/
+.Rproj.user/
+.Rhistory
+.RData
