@@ -247,6 +247,33 @@ class PoE2FeatureExtractor:
         if saw_tier or rarity == "rare":
             _store_affixes(affix_counts, rarity, pref, suff)
         is_corrupted = bool(item.get("corrupted", False))
+        props = item.get("properties") if isinstance(item.get("properties"), list) else []
+        has_sanctified_prop = any(
+            isinstance(p, dict) and isinstance(p.get("name"), str) and "sanctified" in p["name"].lower()
+            for p in props
+        )
+        special_mod_counts: dict[str, int] = {
+            k: len(hashes_root.get(k) or []) if isinstance(hashes_root.get(k), list) else 0
+            for k in ("fractured", "desecrated", "mutated")
+        }
+        if item.get("mutated"):
+            special_mod_counts["mutated"] = max(special_mod_counts["mutated"], 1)
+        special_mod_counts["sanctified"] = 1 if (item.get("sanctified") or has_sanctified_prop) else 0
+        special_mod_counts["twice_corrupted"] = (
+            1 if (item.get("twiceCorrupted") or item.get("twice_corrupted")) else 0
+        )
+        imp_hashes = hashes_root.get("implicit")
+        imp_mods = item.get("implicitMods")
+        if is_corrupted:
+            if isinstance(imp_hashes, list) and imp_hashes:
+                special_mod_counts["corrupted_implicit"] = len(imp_hashes)
+            elif isinstance(imp_mods, list) and imp_mods:
+                special_mod_counts["corrupted_implicit"] = len(imp_mods)
+            else:
+                special_mod_counts["corrupted_implicit"] = 0
+        else:
+            special_mod_counts["corrupted_implicit"] = 0
+
         acc = _ModAcc(
             rarity,
             saw_tier,
@@ -285,8 +312,8 @@ class PoE2FeatureExtractor:
             quality=_parse_quality(item),
             ilvl=ilvl,
             granted_skill_level=max(_extract_skill_level_from_entries(item.get("grantedSkills")), _extract_skill_level_from_entries(item.get("properties"))),
-            enchant_hashes=acc.enchant_hashes,
-            special_mod_counts={k: len(hashes_root.get(k) or []) if isinstance(hashes_root.get(k), list) else 0 for k in ("fractured", "desecrated", "mutated")},
+            enchant_hashes=sorted(dict.fromkeys(h for h in acc.enchant_hashes if h)),
+            special_mod_counts=special_mod_counts,
             mod_values=acc.mod_values,
             mod_bounds=acc.mod_bounds,
             mod_labels=acc.mod_labels,

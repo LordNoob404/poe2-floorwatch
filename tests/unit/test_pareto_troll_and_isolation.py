@@ -206,8 +206,9 @@ def test_adaptive_eb_preserves_separated_bucket_and_shrinks_small_bucket() -> No
     _, _, h20, h50 = _fit_hierarchical_baselines(hier_lists, np.asarray(ys, dtype=np.float64))
     assert math.exp(h20["sock2|corr0"]) > 1800.0
     assert math.exp(h50["sock2|corr0"]) > 1950.0
-    # Tiny bucket (n=3 < 5) stays shrunk toward ~14 ex parent
-    assert math.exp(h20["sock2|tiny"]) < 18.0
+    # Tiny bucket (n=3) near parent stays shrunk toward ~14 ex under data-driven EB
+    tiny_p20 = math.exp(h20["sock2|tiny"])
+    assert 14.0 < tiny_p20 < 19.5
 
 
 def test_regressor_leaf_size_allows_high_roll_splits_at_large_n() -> None:

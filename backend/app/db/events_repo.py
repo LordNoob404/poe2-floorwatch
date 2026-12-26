@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.db.database import optimize_db
+from app.db.precision_queries import query_alert_precision_scorecard
 from app.db.repo_base import _format_raw_price, _parse_json_dict
 from app.features.corruption import is_shared_item_group
 from app.schemas import DriftStatus, ModRollSummary, ScoredHit
@@ -367,6 +368,13 @@ class EventsRepoMixin:
         """Compute rolling live-hit coverage drift against the P20 floor."""
         with self._lock, self._tx() as conn:
             return self._compute_drift_status_conn(conn, search_id, window=window)
+
+    def get_alert_precision_scorecard(
+        self, window_days: int = 7, league: str | None = None
+    ) -> dict[str, Any]:
+        """Return closed-loop alert precision scorecard over recent live_events."""
+        with self._lock, self._tx() as conn:
+            return query_alert_precision_scorecard(conn, window_days=window_days, league=league)
 
     def prune_old_events(self, max_age_days: int = 30) -> int:
         """Delete live_events older than max_age_days and run PRAGMA optimize."""

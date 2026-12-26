@@ -22,6 +22,7 @@ from app.ml.pareto_parse import (
     _norm_roll,
     _parse_age_hours,
     _robust_floor,
+    canonical_enchant_key,
     make_bucket_key,
     parse_listing_for_pareto,
 )
@@ -186,7 +187,7 @@ def find_pareto_floor(
     cand_skill = int(candidate.granted_skill_level)
     cand_sock = int(candidate.socket_count)
     cand_corr = bool(candidate.corrupted)
-    cand_enc = candidate.enchant_hashes[0] if candidate.enchant_hashes else "none"
+    cand_enc = canonical_enchant_key(candidate.enchant_hashes)
     exact_key = make_bucket_key(cand_skill, cand_sock, cand_corr, candidate.enchant_hashes)
 
     now_dt = (
@@ -205,6 +206,11 @@ def find_pareto_floor(
     bucket_comps, bucket_key, bucket_fallback = _choose_bucket(
         eligible, cand_skill, cand_sock, cand_corr, cand_enc, exact_key
     )
+    if candidate.rarity != "rare" and candidate.explicit_stat_hashes and bucket_comps:
+        cand_exp = frozenset(str(h) for h in candidate.explicit_stat_hashes)
+        same_exp = [c for c in bucket_comps if frozenset(h for h in c.mod_values if h.startswith("explicit.")) == cand_exp]
+        if len(same_exp) >= _MIN_BUCKET_COMPARABLES:
+            bucket_comps = same_exp
     if not bucket_comps:
         return {
             "bucket_key": bucket_key,

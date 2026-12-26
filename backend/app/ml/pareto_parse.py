@@ -40,6 +40,16 @@ class _ParsedListing:
     net_price_exalt: float | None = None
 
 
+def canonical_enchant_key(enchant_hashes: list[str] | None) -> str:
+    """Build order-independent canonical enchant key ('none', single hash, or 'h1+h2')."""
+    if not enchant_hashes:
+        return "none"
+    uniq = sorted(dict.fromkeys(str(h) for h in enchant_hashes if h))
+    if not uniq:
+        return "none"
+    return uniq[0] if len(uniq) == 1 else "+".join(uniq[:2])
+
+
 def make_bucket_key(
     granted_skill_level: int,
     socket_count: int,
@@ -47,7 +57,7 @@ def make_bucket_key(
     enchant_hashes: list[str],
 ) -> str:
     """Build canonical structural bucket key."""
-    primary = enchant_hashes[0] if enchant_hashes else "none"
+    primary = canonical_enchant_key(enchant_hashes)
     return f"skill{int(granted_skill_level)}|sock{int(socket_count)}|corr{int(bool(corrupted))}|enc:{primary}"
 
 
@@ -159,7 +169,7 @@ def parse_listing_for_pareto(row: dict[str, Any]) -> _ParsedListing | None:
 
     raw_encs = feats.get("enchant_hashes")
     enc_list = raw_encs if isinstance(raw_encs, list) else []
-    primary_enc = str(enc_list[0]) if enc_list else "none"
+    primary_enc = canonical_enchant_key(enc_list)
 
     raw_mvals = feats.get("mod_values")
     mod_values: dict[str, float] = {}

@@ -61,6 +61,7 @@
         "https://pathofexile2.com/trade*"
       ],
       "js": [
+        "lib/ws_observer.js",
         "content.js"
       ],
       "run_at": "document_idle"

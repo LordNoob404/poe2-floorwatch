@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from app.ml.pareto_parse import make_bucket_key
+from app.ml.pareto_parse import canonical_enchant_key, make_bucket_key
 
 _HIER_SHRINK_M = 5.0
 _HIER_SHRINK_M_Q50 = 5.0
@@ -111,9 +111,10 @@ def _bucket_hierarchy(
     corr: bool,
     primary_enc: str,
     vaal_regime: str = "clean",
+    variant_tag: str | None = None,
 ) -> list[str]:
     """Return structural bucket hierarchy from most specific to `__global__`."""
-    exact = make_bucket_key(skill, sock, corr, [primary_enc] if primary_enc != "none" else [])
+    exact = f"skill{int(skill)}|sock{int(sock)}|corr{int(bool(corr))}|enc:{primary_enc}"
     base_chain = [
         exact,
         f"skill{int(skill)}|sock{int(sock)}|corr*|enc:{primary_enc}",
@@ -121,9 +122,47 @@ def _bucket_hierarchy(
         f"skill{int(skill)}|sock*",
         "__global__",
     ]
-    if corr:
-        return [f"{exact}|vaal:{vaal_regime}", *base_chain]
-    return base_chain
+    chain = [f"{exact}|vaal:{vaal_regime}", *base_chain] if corr else base_chain
+    if variant_tag:
+        return [f"{chain[0]}|var:{variant_tag}", *chain]
+    return chain
+
+
+def estimate_pool_shrinkage(
+    hier_lists: list[list[str]],
+    y: np.ndarray,
+) -> tuple[float, float, float]:
+    """Henderson Method 3 unbalanced one-way random-effects ANOVA shrinkage `(m_q50, m_q20, m_sigma)`."""
+    defaults = (_HIER_SHRINK_M_Q50, _HIER_SHRINK_M_Q20, _HIER_SHRINK_M_SIGMA)
+    y_arr = np.asarray(y, dtype=np.float64).ravel()
+    if not hier_lists or len(hier_lists) != y_arr.size:
+        return defaults
+    by_leaf: dict[str, list[float]] = {}
+    for chain, val in zip(hier_lists, y_arr):
+        if chain and np.isfinite(val):
+            by_leaf.setdefault(chain[0], []).append(float(val))
+    groups = [np.asarray(vs, dtype=np.float64) for vs in by_leaf.values() if len(vs) >= 3]
+    k = len(groups)
+    ns = np.asarray([g.size for g in groups], dtype=np.float64)
+    n_tot = float(np.sum(ns))
+    if k < 3 or n_tot <= k:
+        return defaults
+    means = np.asarray([float(np.mean(g)) for g in groups], dtype=np.float64)
+    grand_mean = float(np.sum(ns * means) / n_tot)
+    ssb = float(np.sum(ns * (means - grand_mean) ** 2))
+    sse = float(sum(float(np.sum((g - gm) ** 2)) for g, gm in zip(groups, means)))
+    msb = ssb / (k - 1)
+    sigma2 = max(sse / (n_tot - k), 1e-6)
+    n0 = (n_tot - float(np.sum(ns * ns)) / n_tot) / (k - 1)
+    tau2 = (msb - sigma2) / n0 if n0 > 0.0 else 0.0
+    if tau2 <= 1e-6:
+        return defaults
+    m_hat = float(np.clip(sigma2 / tau2, 0.3, 10.0))
+    return (
+        float(np.clip(1.57 * m_hat, 0.8, 6.0)),
+        float(np.clip(2.04 * m_hat, 1.2, 8.0)),
+        float(np.clip(3.0 * m_hat, 3.0, 12.0)),
+    )
 
 
 def _kish_n_eff(w_arr: np.ndarray) -> float:
@@ -148,8 +187,11 @@ def _fit_hierarchical_baselines(
     sample_weights: np.ndarray | None = None,
 ) -> tuple[float, float, dict[str, float], dict[str, float]]:
     """Empirical-Bayes hierarchical shrinkage of q20/q50 log-price baselines."""
-    eff_m_q20 = float(m_q20) if m_q20 is not None else (float(m) if m is not None else _HIER_SHRINK_M_Q20)
-    eff_m_q50 = float(m_q50) if m_q50 is not None else (float(m) if m is not None else _HIER_SHRINK_M_Q50)
+    if m is None and m_q20 is None and m_q50 is None:
+        eff_m_q50, eff_m_q20, _ = estimate_pool_shrinkage(hier_lists, y)
+    else:
+        eff_m_q20 = float(m_q20) if m_q20 is not None else (float(m) if m is not None else _HIER_SHRINK_M_Q20)
+        eff_m_q50 = float(m_q50) if m_q50 is not None else (float(m) if m is not None else _HIER_SHRINK_M_Q50)
 
     sw_arr: np.ndarray | None = None
     if sample_weights is not None:
@@ -198,9 +240,11 @@ def _fit_hierarchical_baselines(
                 nq20 = float(np.quantile(arr, 0.20))
                 nq50 = float(np.quantile(arr, 0.50))
                 s = max(0.25, 1.4826 * float(np.median(np.abs(arr - nq50))))
-            if m is None and n_eff >= 5.0:
-                m20_eff = max(0.5, eff_m_q20 / (1.0 + ((nq20 - parent_20) / s) ** 2))
-                m50_eff = max(0.5, eff_m_q50 / (1.0 + ((nq50 - parent_50) / s) ** 2))
+            if m is None:
+                z20 = abs(nq20 - parent_20) / s
+                z50 = abs(nq50 - parent_50) / s
+                m20_eff = max(0.5, eff_m_q20 / (1.0 + z20 * z20)) if (n_eff >= 5.0 or (n_eff >= 3.0 and z20 > 2.0)) else eff_m_q20
+                m50_eff = max(0.5, eff_m_q50 / (1.0 + z50 * z50)) if (n_eff >= 5.0 or (n_eff >= 3.0 and z50 > 2.0)) else eff_m_q50
             else:
                 m20_eff, m50_eff = eff_m_q20, eff_m_q50
             w20 = n_eff / (n_eff + m20_eff)
@@ -215,10 +259,11 @@ def _fit_hierarchical_sigmas(
     hier_lists: list[list[str]],
     abs_residuals: np.ndarray,
     global_oof_sigma: float,
-    m: float = _HIER_SHRINK_M_SIGMA,
+    m: float | None = None,
     sample_weights: np.ndarray | None = None,
 ) -> dict[str, float]:
     """Empirical-Bayes hierarchical shrinkage of per-bucket robust MAD OOF sigma."""
+    eff_m = float(m) if m is not None else _HIER_SHRINK_M_SIGMA
     sw_arr: np.ndarray | None = None
     if sample_weights is not None:
         cand = np.asarray(sample_weights, dtype=np.float64).ravel()
@@ -252,7 +297,7 @@ def _fit_hierarchical_sigmas(
             else:
                 n_eff = float(len(pairs))
                 node_sigma = max(_MIN_SIGMA, 1.4826 * float(np.median(arr)))
-            w = n_eff / (n_eff + m)
+            w = n_eff / (n_eff + eff_m)
             hier_sigma[node] = max(_MIN_SIGMA, w * node_sigma + (1.0 - w) * p_sigma)
     return hier_sigma
 

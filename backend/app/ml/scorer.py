@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 from app.features.percentiles import compute_roll_percentiles, compute_weighted_roll_percentile
 from app.features.preferences import compute_player_fit
+from app.ml.cold_start import apply_cold_start_prior, resolve_market_prior_exalt
 from app.ml.pareto import find_pareto_floor, make_bucket_key
 from app.ml.quantile_model import (
     DEFAULT_MODELS_DIR,
@@ -67,9 +68,10 @@ def _resolve_socketed_value(
 class FloorScorer:
     """Scores PoE2 listings via conservative consensus of Pareto and quantile clearing floors."""
 
-    def __init__(self, models_dir: Path | str | None = None, rune_valuer: Any = None) -> None:
+    def __init__(self, models_dir: Path | str | None = None, rune_valuer: Any = None, prior_lookup: Any = None) -> None:
         self.models_dir = Path(models_dir) if models_dir is not None else DEFAULT_MODELS_DIR
         self.rune_valuer = rune_valuer
+        self.prior_lookup = prior_lookup
         self._bundles: dict[str, dict[str, Any] | None] = {}
 
     def _get_bundle(self, search_id: str) -> dict[str, Any] | None:
@@ -240,14 +242,15 @@ class FloorScorer:
         if model_floor is not None and model_median is not None and model_floor > 0.0 and model_median > 0.0:
             spread_ratio = max(0.0, (model_median - model_floor) / model_median)
 
-        if pareto_floor is not None and model_floor is not None:
-            effective_floor: float | None = min(pareto_floor, model_floor)
-        elif pareto_floor is not None:
-            effective_floor = pareto_floor
-        elif model_floor is not None:
-            effective_floor = model_floor
-        else:
-            effective_floor = None
+        effective_floor: float | None = (
+            min(pareto_floor, model_floor) if (pareto_floor is not None and model_floor is not None)
+            else (pareto_floor if pareto_floor is not None else model_floor)
+        )
+        if mode == "pareto_only" and self.prior_lookup is not None and effective_floor is not None and len(active_listings) < 15 and not extracted.corrupted:
+            prior_ex = resolve_market_prior_exalt(self.prior_lookup, rv_league, extracted.item_name)
+            effective_floor, _ = apply_cold_start_prior(
+                effective_floor, mode=mode, n_active=len(active_listings), prior_exalt=prior_ex
+            )
 
         discount_pct: float | None = None
         abs_savings_exalt: float | None = None

@@ -34,6 +34,16 @@ REQUIRED_INDEX_IDS = (
     "fx-alch",
     "btn-fx-all",
     "import-modal",
+    "monitor-sidebar",
+    "filter-limit",
+    "btn-pause-feed",
+    "btn-open-guide",
+    "guide-modal",
+    "btn-toggle-sidebar",
+    "btn-density",
+    "active-filter-chips",
+    "btn-sug-generate",
+    "stat-curve-panel",
 )
 
 CORE_BOOT_ENDPOINTS = (
@@ -69,9 +79,17 @@ def test_index_html_has_required_ids(smoke_client: TestClient) -> None:
     resp = smoke_client.get("/")
     assert resp.status_code == 200
     assert "text/html" in resp.headers.get("content-type", "")
+    assert "no-store" in resp.headers.get("cache-control", "")
     html_ids = set(_HTML_ID_RE.findall(resp.text))
     missing = [elem_id for elem_id in REQUIRED_INDEX_IDS if elem_id not in html_ids]
     assert not missing, f"Missing required IDs in index.html: {missing}"
+
+
+def test_static_js_disables_browser_cache(smoke_client: TestClient) -> None:
+    resp = smoke_client.get("/static/js/api.js")
+    assert resp.status_code == 200
+    assert "no-store" in resp.headers.get("cache-control", "")
+    assert resp.headers.get("pragma") == "no-cache"
 
 
 def test_styles_css_and_imports_return_200(smoke_client: TestClient) -> None:

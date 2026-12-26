@@ -159,6 +159,19 @@ export function buildDesiredEditor(wl, onUpdated) {
       chip.appendChild(el("span", "desired-chip-meta mono", `min ${pref.min_value}`));
     }
     if (pref.required) chip.appendChild(el("span", "desired-chip-req", "req"));
+    const overOn = Boolean(pref.prefer_over_roll);
+    const vaalBtn = el("button", "desired-chip-vaal mono", "Vaal+");
+    vaalBtn.type = "button";
+    vaalBtn.setAttribute("aria-pressed", String(overOn));
+    vaalBtn.title = "Boost Vaal corrupted over-range rolls above the normal max (clean max = 75%, Vaal over-roll = 75–100%).";
+    vaalBtn.style.cssText = overOn
+      ? "padding:0 5px;border-radius:3px;font-size:9.5px;font-weight:700;cursor:pointer;background:rgba(244,63,94,0.22);color:#fda4af;border:1px solid rgba(244,63,94,0.55);"
+      : "padding:0 5px;border-radius:3px;font-size:9.5px;font-weight:600;cursor:pointer;background:transparent;color:var(--text-dim);border:1px solid var(--border-strong);";
+    vaalBtn.addEventListener("click", () => {
+      const nextPrefs = prefs.map((p, i) => (i === idx ? Object.assign({}, p, { prefer_over_roll: !overOn }) : p));
+      applyPatch({ desired_prefs: nextPrefs }, vaalBtn, !overOn ? `Vaal+ over-roll boost enabled for "${labelText}"` : `Vaal+ over-roll boost disabled for "${labelText}"`);
+    });
+    chip.appendChild(vaalBtn);
     const rmBtn = el("button", "desired-chip-remove", "×");
     rmBtn.type = "button";
     rmBtn.title = `Remove ${labelText}`;

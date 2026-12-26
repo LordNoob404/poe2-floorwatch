@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -63,7 +63,7 @@ def create_app(
         floor_scorer = (
             scorer
             if scorer is not None
-            else FloorScorer(models_dir=resolved_models, rune_valuer=market.value_runes)
+            else FloorScorer(models_dir=resolved_models, rune_valuer=market.value_runes, prior_lookup=market)
         )
         if alert_dispatcher is not None:
             alerts = alert_dispatcher
@@ -206,6 +206,15 @@ def create_app(
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "Accept"],
     )
+
+    @app.middleware("http")
+    async def no_cache_static(request: Request, call_next: Any) -> Any:
+        response = await call_next(request)
+        path = request.url.path
+        if path == "/" or path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+            response.headers["Pragma"] = "no-cache"
+        return response
 
     app.include_router(api_router)
 

@@ -18,6 +18,7 @@ from app.ml.hierarchy import (
     _fit_hierarchical_sigmas,
     _lookup_baselines,
     _lookup_hierarchical,
+    canonical_enchant_key,
 )
 from app.schemas import ExtractedItem
 
@@ -25,10 +26,15 @@ _DRAWBACK_KEYWORDS: tuple[str, ...] = ("reduced", "less", "slower", "damage take
 _LOCAL_STAT_KEYS: tuple[str, ...] = ("dps", "pdps", "edps", "ar", "ev", "es", "aps", "crit")
 _AFFIX_KEYS: tuple[str, ...] = ("open_prefixes", "open_suffixes")
 _PSEUDO_KEYS: tuple[str, ...] = ("total_ele_res", "total_all_res", "total_attributes")
+_SPECIAL_MOD_KEYS: tuple[str, ...] = (
+    "sanctified", "twice_corrupted", "mutated",
+    "corrupted_implicit", "fractured", "desecrated",
+)
 _ALL_EXTRA_KEYS: tuple[str, ...] = (
     *_LOCAL_STAT_KEYS, *_AFFIX_KEYS, *_PSEUDO_KEYS,
     "socketed_rune_count", "empty_socket_count", "socketed_value_exalt",
     "corrupted_over_rolls", "corrupted_under_rolls",
+    *_SPECIAL_MOD_KEYS,
 )
 _POSITIVE_EXTRA_KEYS: frozenset[str] = frozenset(
     (*_LOCAL_STAT_KEYS, *_PSEUDO_KEYS, "socketed_value_exalt", "corrupted_over_rolls")
@@ -50,6 +56,9 @@ def _extract_extra_value(
         val = src.get(key) if isinstance(src, dict) else 0.0
     elif key in _PSEUDO_KEYS:
         src = feats.get("pseudo_stats")
+        val = src.get(key) if isinstance(src, dict) else 0.0
+    elif key in _SPECIAL_MOD_KEYS:
+        src = feats.get("special_mod_counts")
         val = src.get(key) if isinstance(src, dict) else 0.0
     elif key == "socketed_rune_count":
         val = feats.get("socketed_rune_count", 0)
@@ -155,6 +164,8 @@ def _row_to_vector(
             vec[enc_base + e_idx] = 1.0
         elif es not in frequent_enchant_set:
             has_other = True
+    if len(enc_list) >= 2 and (ck := canonical_enchant_key(enc_list)) != "none" and (c_idx := enchant_index.get(ck)) is not None:
+        vec[enc_base + c_idx] = 1.0
     other_idx = enc_base + len(enchant_index)
     vec[other_idx] = 1.0 if has_other else 0.0
 
@@ -197,6 +208,8 @@ def _candidate_to_vector(
             x[0, enc_base + e_idx] = 1.0
         elif enc not in frequent_enchant_set:
             has_other = True
+    if len(candidate.enchant_hashes) >= 2 and (ck := canonical_enchant_key(candidate.enchant_hashes)) != "none" and (c_idx := enchant_index.get(ck)) is not None:
+        x[0, enc_base + c_idx] = 1.0
     other_idx = enc_base + n_enchants
     x[0, other_idx] = 1.0 if has_other else 0.0
 
@@ -209,6 +222,7 @@ def _candidate_to_vector(
             "pseudo_stats": candidate.pseudo_stats, "socketed_rune_count": candidate.socketed_rune_count,
             "empty_socket_count": candidate.empty_socket_count,
             "socketed_value_exalt": eff_sock_val,
+            "special_mod_counts": candidate.special_mod_counts,
         }
         bundle_pol = bundle.get("polarity_overrides")
         for j, ek in enumerate(extra_feature_keys):
@@ -237,7 +251,10 @@ def compute_feature_schema_and_weights(
                 if sh not in mod_labels_map and isinstance(lbl, str) and lbl.strip():
                     mod_labels_map[sh] = lbl.strip()
         if isinstance((raw_encs := feats.get("enchant_hashes")), list):
-            enc_counter.update(set(str(x) for x in raw_encs if x))
+            enc_tokens = {str(x) for x in raw_encs if x}
+            if len(enc_tokens) >= 2 and "+" in (ck := canonical_enchant_key(raw_encs)):
+                enc_tokens.add(ck)
+            enc_counter.update(enc_tokens)
         for ek in _ALL_EXTRA_KEYS:
             if ek not in active_extra_set and _extract_extra_value(feats, ek, polarity_overrides=polarities) != 0.0:
                 active_extra_set.add(ek)

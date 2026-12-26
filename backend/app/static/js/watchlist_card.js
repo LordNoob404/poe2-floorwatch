@@ -1,20 +1,31 @@
-import { apiJson, el, safeHttpUrl, showToast } from "./api.js";
+import { apiJson, copyText, el, safeHttpUrl, showToast } from "./api.js";
 import { buildDesiredEditor, makeInfoTip } from "./desired_editor.js";
-import { fmtExalt, fmtNum, fmtPctFraction, fmtTimestamp } from "./format.js";
+import { fmtExalt, fmtInt, fmtNum, fmtPctFraction, fmtTimestamp } from "./format.js";
+import { fmtModeLabel, fmtModeTitle, humanizeBucketKey, watchlistHealthVerdict } from "./humanize.js";
 import { buildMarketPriorStrip } from "./market_prior.js";
 import { state, updateWatchlistState } from "./state.js";
 
 const DRIVERS_TIP = "Spearman rank correlation between each mod and bucket-centered log-price residuals. Higher weight means a stronger price impact signal, not a causal guarantee.";
 const MIN_SNR_TIP = "Minimum signal-to-noise ratio in bucket σ units required to alert, filtering noisy discounts in wide-spread markets.";
 const MIN_GOLD_EFF_TIP = "Minimum exalt saved per 10k gold buyout fee required to alert (0 disables). Listings without gold fee data are unaffected.";
+const ACCURACY_TIP = "Median cross-validated prediction error (CV MdAPE) — lower means tighter price estimates.";
 
-function bucketSold24h(b) {
-  const v = b && b.sold_24h;
-  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
-}
+const BUCKET_COLS = [
+  { key: "bucket_key", label: "Bucket", cls: "", type: "str" },
+  { key: "sample_count", label: "n", cls: "num", type: "num" },
+  { key: "p20_exalt", label: "Floor (P20)", cls: "num", type: "num" },
+  { key: "p50_exalt", label: "Typical (P50)", cls: "num", type: "num" },
+  { key: "sold_24h", label: "Sold 24h", cls: "num", type: "num" },
+  { key: "median_time_to_sell_hours", label: "Med TTS", cls: "num", type: "num" },
+  { key: "median_clearing_exalt", label: "Clearing", cls: "num", type: "num" },
+];
+
+const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+const bucketSold24h = (b) => (b && isNum(b.sold_24h) && b.sold_24h > 0 ? b.sold_24h : 0);
+const readTierCount = (counts, num) => counts[String(num)] ?? counts["t" + num] ?? counts["T" + num] ?? 0;
 
 function fmtTts(hours) {
-  if (typeof hours !== "number" || !Number.isFinite(hours) || hours < 0) return "—";
+  if (!isNum(hours) || hours < 0) return "—";
   if (hours < 1) {
     const mins = Math.round(hours * 60);
     return mins >= 60 ? "1.0h" : mins + "m";
@@ -22,12 +33,34 @@ function fmtTts(hours) {
   return (hours < 10 ? hours.toFixed(1) : Math.round(hours)) + "h";
 }
 
-function makeStatBox(label, valueText, wide) {
-  const box = el("div", wide ? "stat-box stat-box-wide" : "stat-box");
+function makeBtn(label, cls, onClick, title) {
+  const btn = el("button", cls, label);
+  btn.type = "button";
+  if (title) btn.title = title;
+  btn.addEventListener("click", () => onClick(btn));
+  return btn;
+}
+
+function makeStatBox(label, valueText, titleText) {
+  const box = el("div", "stat-box");
+  const lbl = el("span", "meta-label", label);
+  if (titleText) lbl.title = titleText;
   const valEl = el("span", "stat-val mono", valueText);
-  valEl.title = valueText;
-  box.append(el("span", "meta-label", label), valEl);
+  valEl.title = titleText || valueText;
+  box.append(lbl, valEl);
   return box;
+}
+
+function makeDrawer(summaryText, openByDefault, bodyNode, extraCls) {
+  const details = el("details", "wl-drawer" + (extraCls ? " " + extraCls : ""));
+  if (openByDefault) details.open = true;
+  details.appendChild(el("summary", "wl-drawer-summary", summaryText));
+  if (bodyNode) {
+    const body = el("div", "wl-drawer-body");
+    body.appendChild(bodyNode);
+    details.appendChild(body);
+  }
+  return details;
 }
 
 function makeTierCol(makeInput, title, cls, discFrac, saveVal, defDisc, defSave) {
@@ -38,130 +71,170 @@ function makeTierCol(makeInput, title, cls, discFrac, saveVal, defDisc, defSave)
   return { col, disc, save };
 }
 
-function readTierCount(counts, num) {
-  return counts[String(num)] ?? counts["t" + num] ?? counts["T" + num] ?? 0;
+function withTip(inputPair, tipText) {
+  const lbl = inputPair.wrap.querySelector("span");
+  if (lbl) { lbl.classList.add("label-with-tip"); lbl.appendChild(makeInfoTip(tipText)); }
+  return inputPair.wrap;
 }
 
-function buildHeader(wl, cfg) {
+function estimatePriceSummary(wl, buckets) {
+  let best = null, bestCount = -1;
+  buckets.forEach((b) => {
+    if (!b || (!isNum(b.p20_exalt) && !isNum(b.p50_exalt))) return;
+    const cnt = Number(b.sample_count) || 0;
+    if (cnt > bestCount) { bestCount = cnt; best = b; }
+  });
+  if (best) {
+    const bLabel = humanizeBucketKey(best.bucket_key).label;
+    const has20 = isNum(best.p20_exalt), has50 = isNum(best.p50_exalt);
+    const text = has20 && has50 ? `${fmtNum(best.p20_exalt, 1)}–${fmtNum(best.p50_exalt, 1)} ex` : fmtExalt(has20 ? best.p20_exalt : best.p50_exalt);
+    return { text, tip: `Largest bucket (${bLabel}, n=${bestCount}): P20 ${fmtExalt(best.p20_exalt)} / P50 ${fmtExalt(best.p50_exalt)}` };
+  }
+  const prior = wl.market_prior;
+  if (prior && isNum(prior.primary_exalt)) {
+    return { text: `~${fmtExalt(prior.primary_exalt)}`, tip: `Estimated from external market prior (${prior.source || "market"})` };
+  }
+  return { text: "—", tip: "No bucket price estimate or market prior available yet." };
+}
+
+function buildHeader(wl, cfg, deps) {
   const header = el("div", "wl-header");
-  const titleBox = el("div");
-  titleBox.appendChild(el("h3", "wl-title", wl.label || wl.search_id));
+  const titleBox = el("div", "wl-title-box");
+  titleBox.appendChild(el("h3", "wl-title", wl.label || wl.item_name || wl.search_id));
 
   const sub = el("div", "wl-sub");
   sub.appendChild(el("span", "", wl.league || "—"));
-  sub.appendChild(el("span", "mono", wl.search_id));
-  if (wl.instant_buyout_only) {
-    sub.appendChild(el("span", "badge badge-neutral", "instant buyout"));
-  }
-  if (cfg.muted) {
-    sub.appendChild(el("span", "badge badge-warn", "muted"));
-  }
+  if (wl.instant_buyout_only) sub.appendChild(el("span", "badge badge-neutral", "instant buyout"));
+  if (cfg.muted) sub.appendChild(el("span", "badge badge-warn", "muted"));
+  sub.appendChild(makeBtn("Copy ID", "wl-copy-btn", () => copyText(wl.search_id, "search_id"), "Copy search_id: " + (wl.search_id || "")));
   const safeUrl = safeHttpUrl(wl.search_url);
   if (safeUrl) {
     const link = el("a", "trade-link", "Trade ↗");
-    link.href = safeUrl;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
+    link.href = safeUrl; link.target = "_blank"; link.rel = "noopener noreferrer";
     sub.appendChild(link);
   }
   titleBox.appendChild(sub);
-  header.appendChild(titleBox);
 
-  const headerBadges = el("div", "wl-action-group");
-  if (wl.drift && wl.drift.drifted) {
-    const driftBadge = el("span", "badge badge-drift", "DRIFT");
-    if (wl.drift.reason) {
-      driftBadge.title = wl.drift.reason;
-    }
-    headerBadges.appendChild(driftBadge);
-  }
-  const mode = wl.model_mode || "pareto_only";
-  headerBadges.appendChild(
-    el("span", "badge " + (mode === "dual" ? "badge-dual" : "badge-pareto"), mode)
-  );
-  header.appendChild(headerBadges);
+  const right = el("div", "wl-header-right");
+  const verdict = watchlistHealthVerdict(wl);
+  const pill = el("span", `health-pill health-${verdict.tone}`, verdict.label);
+  pill.title = verdict.detail;
+  right.append(pill, makeBtn("Re-Train", "btn btn-secondary btn-sm", (btn) => deps.retrainWatchlist(wl.search_id, btn), "Re-train pricing model from latest stored listings"));
+  header.append(titleBox, right);
   return header;
+}
+
+function buildSummaryStrip(wl, buckets) {
+  const strip = el("div", "wl-summary-strip");
+  const samples = Number(wl.model_sample_count ?? wl.listing_count ?? 0) || 0;
+  const priceEst = estimatePriceSummary(wl, buckets);
+  const sold24hTotal = buckets.reduce((sum, b) => sum + bucketSold24h(b), 0);
+  const accText = isNum(wl.cv_mdape) ? `±${fmtPctFraction(wl.cv_mdape)}` : "—";
+  strip.append(
+    makeStatBox("Samples", fmtInt(samples), "Listings included in this model/pool"),
+    makeStatBox("Est. Price (P20–P50)", priceEst.text, priceEst.tip),
+    makeStatBox("Sold 24h", fmtInt(sold24hTotal), "Total sold listings observed across buckets in 24h"),
+    makeStatBox("Est. Accuracy", accText, ACCURACY_TIP),
+    makeStatBox("Updated", fmtTimestamp(wl.last_bootstrapped_at), "Last bootstrap/refresh timestamp")
+  );
+  return strip;
 }
 
 function buildWarnings(wl) {
   const hasDrift = Boolean(wl.drift && wl.drift.drifted);
   const negWarnings = Array.isArray(wl.negative_mod_warnings) ? wl.negative_mod_warnings : [];
-  if (!hasDrift && negWarnings.length === 0) {
-    return null;
-  }
+  if (!hasDrift && negWarnings.length === 0) return null;
   const warnBox = el("div", "wl-warnings");
   if (hasDrift) {
     const driftRow = el("div", "wl-drift-row");
     driftRow.appendChild(el("span", "badge badge-drift", "Drift Warning"));
     let driftText = wl.drift.reason || "Live below-P20 rate drifted from expected coverage.";
-    if (typeof wl.drift.below_p20_rate === "number" && Number.isFinite(wl.drift.below_p20_rate)) {
-      driftText += ` (below-P20: ${fmtPctFraction(wl.drift.below_p20_rate)}, n=${wl.drift.sample_count || 0})`;
-    }
+    if (isNum(wl.drift.below_p20_rate)) driftText += ` (below-P20: ${fmtPctFraction(wl.drift.below_p20_rate)}, n=${wl.drift.sample_count || 0})`;
     driftRow.appendChild(el("span", "", driftText));
     warnBox.appendChild(driftRow);
   }
   if (negWarnings.length > 0) {
     const negRow = el("div", "wl-neg-chips");
     negRow.appendChild(el("span", "meta-label", "Polarity Warnings"));
-    negWarnings.forEach(function (warn) {
-      negRow.appendChild(el("span", "badge badge-warn", String(warn)));
-    });
+    negWarnings.forEach((warn) => negRow.appendChild(el("span", "badge badge-warn", String(warn))));
     warnBox.appendChild(negRow);
   }
   return warnBox;
 }
 
-function buildBucketsSection(wl) {
-  const buckets = Array.isArray(wl.buckets) ? wl.buckets : [];
-  if (buckets.length === 0) {
-    return null;
-  }
-  const details = el("details", "buckets-details");
-  details.open = state.expandedBucketIds.has(wl.search_id);
-  details.addEventListener("toggle", function () {
-    if (details.open) {
-      state.expandedBucketIds.add(wl.search_id);
-    } else {
-      state.expandedBucketIds.delete(wl.search_id);
-    }
-  });
-  details.appendChild(el("summary", "buckets-summary", `Buckets Breakdown (${buckets.length})`));
+function readBucketSortVal(b, key) {
+  if (key === "bucket_key") return humanizeBucketKey(b.bucket_key).label.toLowerCase();
+  if (key === "sold_24h") return bucketSold24h(b);
+  const v = b ? b[key] : null;
+  return isNum(v) ? v : null;
+}
 
+function buildBucketsDrawer(wl, buckets) {
+  if (buckets.length === 0) return null;
   const tblWrap = el("div", "buckets-table-wrap");
   const tbl = el("table", "buckets-table");
   const thead = document.createElement("thead");
   const headRow = document.createElement("tr");
-  [
-    ["bucket_key", ""],
-    ["n", "num"],
-    ["P20", "num"],
-    ["P50", "num"],
-    ["σ", "num"],
-    ["Sold 24h", "num"],
-    ["Med TTS", "num"],
-    ["Clearing", "num"],
-  ].forEach(function ([label, cls]) {
-    headRow.appendChild(el("th", cls, label));
-  });
-  thead.appendChild(headRow);
-  tbl.appendChild(thead);
-
   const tbody = document.createElement("tbody");
-  buckets.forEach(function (b) {
-    const bRow = document.createElement("tr");
-    bRow.appendChild(el("td", "mono", b.bucket_key || "—"));
-    bRow.appendChild(el("td", "num mono", String(b.sample_count !== undefined ? b.sample_count : 0)));
-    bRow.appendChild(el("td", "num mono", fmtExalt(b.p20_exalt)));
-    bRow.appendChild(el("td", "num mono", fmtExalt(b.p50_exalt)));
-    bRow.appendChild(el("td", "num mono", fmtNum(b.oof_sigma, 3)));
-    bRow.appendChild(el("td", "num mono", String(bucketSold24h(b))));
-    bRow.appendChild(el("td", "num mono", fmtTts(b.median_time_to_sell_hours)));
-    bRow.appendChild(el("td", "num mono", fmtExalt(b.median_clearing_exalt)));
-    tbody.appendChild(bRow);
-  });
-  tbl.appendChild(tbody);
+
+  function renderTable() {
+    const sortSpec = (state.bucketSort && state.bucketSort[wl.search_id]) || null;
+    while (headRow.firstChild) headRow.removeChild(headRow.firstChild);
+    BUCKET_COLS.forEach((col) => {
+      const sorted = Boolean(sortSpec && sortSpec.col === col.key);
+      const arrow = sorted ? (sortSpec.dir === "asc" ? " ▲" : " ▼") : "";
+      const th = el("th", (col.cls ? col.cls + " " : "") + "sortable" + (sorted ? " sorted" : ""), col.label + arrow);
+      th.tabIndex = 0;
+      th.setAttribute("role", "button");
+      th.setAttribute("aria-sort", sorted ? (sortSpec.dir === "asc" ? "ascending" : "descending") : "none");
+      const toggle = () => {
+        const cur = state.bucketSort[wl.search_id];
+        const dir = cur && cur.col === col.key ? (cur.dir === "asc" ? "desc" : "asc") : (col.type === "str" ? "asc" : "desc");
+        state.bucketSort[wl.search_id] = { col: col.key, dir };
+        renderTable();
+      };
+      th.addEventListener("click", toggle);
+      th.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggle(); } });
+      headRow.appendChild(th);
+    });
+
+    const ordered = buckets.slice();
+    if (sortSpec && sortSpec.col) {
+      const colMeta = BUCKET_COLS.find((c) => c.key === sortSpec.col);
+      const mul = sortSpec.dir === "asc" ? 1 : -1;
+      ordered.sort((a, b) => {
+        const va = readBucketSortVal(a, sortSpec.col), vb = readBucketSortVal(b, sortSpec.col);
+        if (va === null && vb === null) return 0;
+        if (va === null) return 1;
+        if (vb === null) return -1;
+        return colMeta && colMeta.type === "str" ? va.localeCompare(vb) * mul : (va - vb) * mul;
+      });
+    }
+
+    while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
+    ordered.forEach((b) => {
+      const bRow = document.createElement("tr");
+      const nameTd = el("td", "bucket-label-cell", humanizeBucketKey(b.bucket_key).label);
+      if (b.bucket_key) nameTd.title = String(b.bucket_key);
+      bRow.append(
+        nameTd, el("td", "num mono", fmtInt(Number(b.sample_count) || 0)),
+        el("td", "num mono", fmtExalt(b.p20_exalt)), el("td", "num mono", fmtExalt(b.p50_exalt)),
+        el("td", "num mono", String(bucketSold24h(b))), el("td", "num mono", fmtTts(b.median_time_to_sell_hours)),
+        el("td", "num mono", fmtExalt(b.median_clearing_exalt))
+      );
+      tbody.appendChild(bRow);
+    });
+  }
+
+  renderTable();
+  thead.appendChild(headRow);
+  tbl.append(thead, tbody);
   tblWrap.appendChild(tbl);
-  details.appendChild(tblWrap);
+  const details = makeDrawer(`Price Tiers & Buckets (${buckets.length})`, state.expandedBucketIds.has(wl.search_id), tblWrap, "buckets-details");
+  details.addEventListener("toggle", () => {
+    if (details.open) state.expandedBucketIds.add(wl.search_id);
+    else state.expandedBucketIds.delete(wl.search_id);
+  });
   return details;
 }
 
@@ -170,9 +243,8 @@ function buildCheckbox(labelText, checked) {
   const input = document.createElement("input");
   input.type = "checkbox";
   input.checked = Boolean(checked);
-  label.appendChild(input);
-  label.appendChild(el("span", "", labelText));
-  return { label: label, input: input };
+  label.append(input, el("span", "", labelText));
+  return { label, input };
 }
 
 function buildThresholdForm(wl, cfg, deps) {
@@ -183,163 +255,91 @@ function buildThresholdForm(wl, cfg, deps) {
   const t2 = makeTierCol(deps.makeThresholdInput, "Tier 2", "t2", tiers.t2_discount_pct, tiers.t2_abs_savings_exalt, 0.30, 30);
   const t1 = makeTierCol(deps.makeThresholdInput, "Tier 1", "t1", tiers.t1_discount_pct, tiers.t1_abs_savings_exalt, 0.20, 10);
   gridInputs.append(t3.col, t2.col, t1.col);
-  form.appendChild(gridInputs);
 
   const extraGrid = el("div", "extra-config-grid-v2");
-  const minSavingsInput = deps.makeThresholdInput("Min Savings (ex)", cfg.min_savings_exalt ?? 10, "1");
-  const minSnrInput = deps.makeThresholdInput("Min SNR (σ)", cfg.min_snr_sigma ?? 1.5, "0.1");
-  const snrLbl = minSnrInput.wrap.querySelector("span");
-  if (snrLbl) { snrLbl.classList.add("label-with-tip"); snrLbl.appendChild(makeInfoTip(MIN_SNR_TIP)); }
-  const cooldownInput = deps.makeThresholdInput("Cooldown (sec)", cfg.alert_cooldown_sec ?? 0, "1");
-  const minGoldEffInput = deps.makeThresholdInput("Min Ex / 10k Gold", cfg.min_exalt_per_10k_gold ?? 0, "1");
-  const goldLbl = minGoldEffInput.wrap.querySelector("span");
-  if (goldLbl) { goldLbl.classList.add("label-with-tip"); goldLbl.appendChild(makeInfoTip(MIN_GOLD_EFF_TIP)); }
+  const minSavings = deps.makeThresholdInput("Min Savings (ex)", cfg.min_savings_exalt ?? 10, "1");
+  const minSnr = deps.makeThresholdInput("Min SNR (σ)", cfg.min_snr_sigma ?? 1.5, "0.1");
+  const cooldown = deps.makeThresholdInput("Cooldown (sec)", cfg.alert_cooldown_sec ?? 0, "1");
+  const minGoldEff = deps.makeThresholdInput("Min Ex / 10k Gold", cfg.min_exalt_per_10k_gold ?? 0, "1");
   const checkRow = el("div", "wl-checkbox-row");
   const passiveChk = buildCheckbox("Alert on Passive", cfg.alert_on_passive);
   const muteChk = buildCheckbox("Mute Watchlist", cfg.muted);
   checkRow.append(passiveChk.label, muteChk.label);
-  extraGrid.append(minSavingsInput.wrap, minSnrInput.wrap, cooldownInput.wrap, minGoldEffInput.wrap, checkRow);
-  form.appendChild(extraGrid);
+  extraGrid.append(minSavings.wrap, withTip(minSnr, MIN_SNR_TIP), cooldown.wrap, withTip(minGoldEff, MIN_GOLD_EFF_TIP), checkRow);
 
   const simPreview = el("div", "sim-preview mono");
   simPreview.hidden = true;
-  form.appendChild(simPreview);
-
   const actions = el("div", "editor-actions");
   const statusMsg = el("span", "save-status", "Thresholds apply to future live hits");
   const saveBtn = el("button", "btn btn-primary btn-sm", "Save Thresholds");
   saveBtn.type = "submit";
-  actions.appendChild(statusMsg);
-  actions.appendChild(saveBtn);
-  form.appendChild(actions);
+  actions.append(statusMsg, saveBtn);
+  form.append(gridInputs, extraGrid, simPreview, actions);
 
-  function readDraftConfig() {
-    const vals = [
-      Number(t3.disc.input.value),
-      Number(t3.save.input.value),
-      Number(t2.disc.input.value),
-      Number(t2.save.input.value),
-      Number(t1.disc.input.value),
-      Number(t1.save.input.value),
-      Number(minSavingsInput.input.value),
-      Number(minSnrInput.input.value),
-      Number(cooldownInput.input.value),
-      Number(minGoldEffInput.input.value),
-    ];
-    if (vals.some(function (n) { return !Number.isFinite(n) || n < 0; })) {
-      return null;
-    }
+  const readDraft = () => {
+    const vals = [t3.disc, t3.save, t2.disc, t2.save, t1.disc, t1.save, minSavings, minSnr, cooldown, minGoldEff].map((x) => Number(x.input.value));
+    if (vals.some((n) => !Number.isFinite(n) || n < 0)) return null;
     return {
-      tiers: Object.assign({}, tiers, {
-        t3_discount_pct: vals[0] / 100,
-        t3_abs_savings_exalt: vals[1],
-        t2_discount_pct: vals[2] / 100,
-        t2_abs_savings_exalt: vals[3],
-        t1_discount_pct: vals[4] / 100,
-        t1_abs_savings_exalt: vals[5],
-      }),
-      min_savings_exalt: vals[6],
-      min_snr_sigma: vals[7],
-      alert_cooldown_sec: Math.round(vals[8]),
-      min_exalt_per_10k_gold: vals[9],
-      alert_on_passive: Boolean(passiveChk.input.checked),
-      muted: Boolean(muteChk.input.checked),
+      tiers: Object.assign({}, tiers, { t3_discount_pct: vals[0] / 100, t3_abs_savings_exalt: vals[1], t2_discount_pct: vals[2] / 100, t2_abs_savings_exalt: vals[3], t1_discount_pct: vals[4] / 100, t1_abs_savings_exalt: vals[5] }),
+      min_savings_exalt: vals[6], min_snr_sigma: vals[7], alert_cooldown_sec: Math.round(vals[8]), min_exalt_per_10k_gold: vals[9],
+      alert_on_passive: Boolean(passiveChk.input.checked), muted: Boolean(muteChk.input.checked),
     };
-  }
+  };
 
-  form.addEventListener("submit", async function (ev) {
+  form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const draft = readDraftConfig();
-    if (!draft) {
-      statusMsg.className = "save-status err";
-      statusMsg.textContent = "All values must be non-negative numbers.";
-      return;
-    }
-    saveBtn.disabled = true;
-    saveBtn.textContent = "Saving...";
-    statusMsg.className = "save-status";
-    statusMsg.textContent = "Saving...";
+    const draft = readDraft();
+    if (!draft) { statusMsg.className = "save-status err"; statusMsg.textContent = "All values must be non-negative numbers."; return; }
+    saveBtn.disabled = true; saveBtn.textContent = "Saving...";
     try {
-      const updated = await apiJson("/api/watchlists/" + encodeURIComponent(wl.search_id) + "/config", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(draft),
-      });
+      const updated = await apiJson("/api/watchlists/" + encodeURIComponent(wl.search_id) + "/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft) });
       updateWatchlistState(updated);
       showToast("Saved thresholds for " + (updated.label || updated.search_id), "ok");
       deps.onSaved();
     } catch (err) {
-      statusMsg.className = "save-status err";
-      statusMsg.textContent = "Error: " + err.message;
+      statusMsg.className = "save-status err"; statusMsg.textContent = "Error: " + err.message;
       showToast("Failed to save thresholds: " + err.message, "err");
-      saveBtn.disabled = false;
-      saveBtn.textContent = "Save Thresholds";
+      saveBtn.disabled = false; saveBtn.textContent = "Save Thresholds";
     }
   });
 
-  // Lifecycle Action Bar (Re-Train, Simulate, Delete)
-  const actionBar = el("div", "wl-action-bar");
-  const leftActions = el("div", "wl-action-group");
-  const retrainBtn = el("button", "btn btn-secondary btn-sm", "Re-Train");
-  retrainBtn.type = "button";
-  retrainBtn.addEventListener("click", function () {
-    deps.retrainWatchlist(wl.search_id, retrainBtn);
-  });
-
-  const simBtn = el("button", "btn btn-secondary btn-sm", "Simulate");
-  simBtn.type = "button";
-  simBtn.addEventListener("click", async function () {
-    const draft = readDraftConfig();
-    if (!draft) {
-      simPreview.hidden = false;
-      simPreview.className = "sim-preview err mono";
-      simPreview.textContent = "All threshold values must be non-negative numbers.";
-      return;
-    }
-    simBtn.disabled = true;
-    simBtn.textContent = "Simulating...";
+  const simBtn = makeBtn("Simulate", "btn btn-secondary btn-sm", async (btn) => {
+    const draft = readDraft();
+    if (!draft) { simPreview.hidden = false; simPreview.className = "sim-preview err mono"; simPreview.textContent = "All threshold values must be non-negative numbers."; return; }
+    btn.disabled = true; btn.textContent = "Simulating...";
     try {
-      const res = await apiJson("/api/watchlists/" + encodeURIComponent(wl.search_id) + "/simulate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          tiers: draft.tiers,
-          min_savings_exalt: draft.min_savings_exalt,
-          min_snr_sigma: draft.min_snr_sigma,
-        }),
-      });
-      const counts = res.tier_counts || {};
-      simPreview.hidden = false;
-      simPreview.className = "sim-preview mono";
-      simPreview.textContent =
-        `Would alert ${res.would_alert_total} times (T3: ${readTierCount(counts, 3)}, T2: ${readTierCount(counts, 2)}, T1: ${readTierCount(counts, 1)})`;
-      if (typeof res.evaluated === "number") {
-        simPreview.title = `Evaluated ${res.evaluated} stored live_events`;
-      }
+      const res = await apiJson("/api/watchlists/" + encodeURIComponent(wl.search_id) + "/simulate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tiers: draft.tiers, min_savings_exalt: draft.min_savings_exalt, min_snr_sigma: draft.min_snr_sigma }) });
+      const c = res.tier_counts || {};
+      simPreview.hidden = false; simPreview.className = "sim-preview mono";
+      simPreview.textContent = `Would alert ${res.would_alert_total} times (T3: ${readTierCount(c, 3)}, T2: ${readTierCount(c, 2)}, T1: ${readTierCount(c, 1)})`;
+      if (isNum(res.evaluated)) simPreview.title = `Evaluated ${res.evaluated} stored live_events`;
     } catch (err) {
-      simPreview.hidden = false;
-      simPreview.className = "sim-preview err mono";
-      simPreview.textContent = "Simulation failed: " + err.message;
+      simPreview.hidden = false; simPreview.className = "sim-preview err mono"; simPreview.textContent = "Simulation failed: " + err.message;
       showToast("Simulation failed: " + err.message, "err");
-    } finally {
-      simBtn.disabled = false;
-      simBtn.textContent = "Simulate";
-    }
+    } finally { btn.disabled = false; btn.textContent = "Simulate"; }
   });
-
-  leftActions.appendChild(retrainBtn);
-  leftActions.appendChild(simBtn);
-
-  const deleteBtn = el("button", "btn btn-danger btn-sm", "Delete");
-  deleteBtn.type = "button";
-  deleteBtn.addEventListener("click", function () {
-    deps.deleteWatchlist(wl, deleteBtn);
-  });
-
-  actionBar.appendChild(leftActions);
-  actionBar.appendChild(deleteBtn);
+  const deleteBtn = makeBtn("Delete", "btn btn-danger btn-sm", (btn) => deps.deleteWatchlist(wl, btn));
+  const actionBar = el("div", "wl-action-bar");
+  actionBar.append(simBtn, deleteBtn);
   form.appendChild(actionBar);
   return form;
+}
+
+function buildAdvancedStats(wl) {
+  const mode = wl.model_mode || "pareto_only";
+  const wrap = el("div", "wl-adv-wrap");
+  const grid = el("div", "wl-adv-grid");
+  grid.append(
+    makeStatBox("CV MdAPE", fmtPctFraction(wl.cv_mdape)), makeStatBox("CV Coverage", fmtPctFraction(wl.cv_coverage)),
+    makeStatBox("Skill Score", fmtNum(wl.cv_skill_score, 3)), makeStatBox("OOF σ", fmtNum(wl.oof_sigma, 3)),
+    makeStatBox("Pinball Loss", fmtNum(wl.cv_pinball_loss, 2)), makeStatBox("Model Mode", `${fmtModeLabel(mode)} (${mode})`, fmtModeTitle(mode))
+  );
+  const idRow = el("div", "wl-adv-id-row");
+  const idVal = el("code", "wl-adv-id mono", wl.search_id || "—");
+  idVal.title = wl.search_id || "";
+  idRow.append(el("span", "meta-label", "Raw Search ID"), idVal, makeBtn("Copy", "wl-copy-btn", () => copyText(wl.search_id, "search_id")));
+  wrap.append(grid, idRow);
+  return wrap;
 }
 
 function buildTopDriversRow(wl) {
@@ -348,53 +348,31 @@ function buildTopDriversRow(wl) {
   head.append(el("span", "meta-label", "Top Price Drivers"), makeInfoTip(DRIVERS_TIP));
   row.appendChild(head);
   const drivers = Array.isArray(wl.top_drivers) ? wl.top_drivers : [];
-  if (drivers.length === 0) {
-    row.appendChild(el("span", "wl-drivers-note", "Spearman weights shown in Suggestions tab."));
-  } else {
-    drivers.slice(0, 4).forEach((d) => row.appendChild(el("span", "badge badge-neutral mono", (d && (d.label || d.stat_hash)) || String(d))));
-  }
+  if (drivers.length === 0) row.appendChild(el("span", "wl-drivers-note", "Spearman weights shown in Suggestions tab."));
+  else drivers.slice(0, 4).forEach((d) => row.appendChild(el("span", "badge badge-neutral mono", (d && (d.label || d.stat_hash)) || String(d))));
   return row;
 }
 
 export function buildWatchlistCard(wl, deps) {
   const card = el("article", "wl-card");
   const cfg = wl.config || {};
-  card.appendChild(buildHeader(wl, cfg));
-
+  const buckets = Array.isArray(wl.buckets) ? wl.buckets : [];
+  card.appendChild(buildHeader(wl, cfg, deps));
   const warnBox = buildWarnings(wl);
-  if (warnBox) {
-    card.appendChild(warnBox);
-  }
+  if (warnBox) card.appendChild(warnBox);
   const priorStrip = buildMarketPriorStrip(wl.market_prior);
   if (priorStrip) card.appendChild(priorStrip);
+  card.append(buildSummaryStrip(wl, buckets), buildTopDriversRow(wl));
 
-  const stats = el("div", "wl-stats");
-  const samples = wl.model_sample_count ?? wl.listing_count ?? 0;
-  const buckets = Array.isArray(wl.buckets) ? wl.buckets : [];
-  const sold24hTotal = buckets.reduce(function (sum, b) {
-    return sum + bucketSold24h(b);
-  }, 0);
-  [
-    ["Samples", String(samples), false],
-    ["CV MdAPE", fmtPctFraction(wl.cv_mdape), false],
-    ["CV Coverage", fmtPctFraction(wl.cv_coverage), false],
-    ["Skill Score", fmtNum(wl.cv_skill_score, 3), false],
-    ["OOF σ", fmtNum(wl.oof_sigma, 3), false],
-    ["Pinball Loss", fmtNum(wl.cv_pinball_loss, 2), false],
-    ["Sold 24h", String(sold24hTotal), false],
-    ["Bootstrapped", fmtTimestamp(wl.last_bootstrapped_at), true],
-  ].forEach(function ([label, val, wide]) {
-    stats.appendChild(makeStatBox(label, val, wide));
-  });
-  card.appendChild(stats);
-
-  const bucketsSection = buildBucketsSection(wl);
-  if (bucketsSection) {
-    card.appendChild(bucketsSection);
-  }
-
-  card.appendChild(buildTopDriversRow(wl));
-  card.appendChild(buildDesiredEditor(wl, deps.onSaved));
-  card.appendChild(buildThresholdForm(wl, cfg, deps));
+  const drawers = el("div", "wl-drawers");
+  const bucketsDrawer = buildBucketsDrawer(wl, buckets);
+  if (bucketsDrawer) drawers.appendChild(bucketsDrawer);
+  const prefsCount = Array.isArray(cfg.desired_prefs) ? cfg.desired_prefs.length : 0;
+  drawers.append(
+    makeDrawer(prefsCount > 0 ? `Desired Mods & Fit Rules (${prefsCount})` : "Desired Mods & Fit Rules", false, buildDesiredEditor(wl, deps.onSaved)),
+    makeDrawer("Alert Thresholds & Actions", false, buildThresholdForm(wl, cfg, deps)),
+    makeDrawer("Advanced Model Stats", false, buildAdvancedStats(wl))
+  );
+  card.appendChild(drawers);
   return card;
 }

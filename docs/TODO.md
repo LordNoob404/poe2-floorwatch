@@ -27,21 +27,21 @@ Ordered from highest priority (`P0`) to lowest priority (`P4`). All root-cause n
 ## P1 — Core Pricing Signal, Query Awareness & Gathering
 
 - [x] **8. Decode & Understand Actual Search Queries in Backend** ([notes](STUDY_NOTES.md#p1-decode-search-queries))
-- [ ] **9. PoE2 Structural Price Cliffs (`sanctified`, `twice_corrupted`, `mutated`, Vaal `implicitMods`, Multi-Enchant)** ([notes](STUDY_NOTES.md#p1-poe2-structural-cliffs))
+- [x] **9. PoE2 Structural Price Cliffs (`sanctified`, `twice_corrupted`, `mutated`, Vaal `implicitMods`, Multi-Enchant)** ([notes](STUDY_NOTES.md#p1-poe2-structural-cliffs))
 - [ ] **10. Paced Multi-Band Auto-Gather Queue (Extension)** ([notes](STUDY_NOTES.md#p1-auto-gather-queue))
 - [ ] **11. Sold-Item Tracking Fixes & Listing Price-History Table** ([notes](STUDY_NOTES.md#p1-sold-tracking-and-price-history))
-- [ ] **12. Real WebSocket-Status Detection on Background `/live` Tabs** ([notes](STUDY_NOTES.md#p1-live-websocket-health))
+- [x] **12. Real WebSocket-Status Detection on Background `/live` Tabs** ([notes](STUDY_NOTES.md#p1-live-websocket-health))
 - [ ] **13. Confidence Score System (Per-Hit & Per-Bucket, `0–100%`)** ([notes](STUDY_NOTES.md#p1-confidence-score))
 - [x] **14. Logging & Diagnostics Audit / Improvements** ([notes](STUDY_NOTES.md#p1-logging-audit))
 - [ ] **14b. "Only These Stats/Properties Matter" (Focus / Dominant-Stat Mode)** ([notes](STUDY_NOTES.md#p1-focus-stat-mode))
 
 ## P2 — Player Features, UX Clarity & Model Guardrails
 
-- [ ] **15. Closed-Loop Alert Precision Scorecard (Self-Evaluation)** ([notes](STUDY_NOTES.md#p2-alert-precision-scorecard))
+- [x] **15. Closed-Loop Alert Precision Scorecard (Self-Evaluation)** ([notes](STUDY_NOTES.md#p2-alert-precision-scorecard))
 - [ ] **16. Per-Listing Price Attribution ("Why Is Floor `1,980 ex`?")** ([notes](STUDY_NOTES.md#p2-per-listing-attribution))
 - [x] **17. Gold-Fee Efficiency Gating (`min_exalt_per_10k_gold`)** ([notes](STUDY_NOTES.md#p2-gold-efficiency-gate))
 - [ ] **18. Champion-vs-Challenger Model Promotion & Rollback** ([notes](STUDY_NOTES.md#p2-champion-challenger))
-- [ ] **19. `Desired Corrupted` Feature (Over-Range Vaal Rolls)** ([notes](STUDY_NOTES.md#p2-desired-corrupted))
+- [x] **19. `Desired Corrupted` Feature (Over-Range Vaal Rolls)** ([notes](STUDY_NOTES.md#p2-desired-corrupted))
 - [x] **20. UI Info Labels & Plain-English Explanations** ([notes](STUDY_NOTES.md#p2-ui-explanations))
 - [x] **21. Currency UX & Alias Coverage — Regal Orbs & Orbs of Alchemy** ([notes](STUDY_NOTES.md#p2-currency-regal-alch))
 - [ ] **22. Optional Periodic Sweep for Queued Items (`30–60 min`)** ([notes](STUDY_NOTES.md#p2-periodic-sweep))
@@ -59,6 +59,7 @@ Ordered from highest priority (`P0`) to lowest priority (`P4`). All root-cause n
 
 - [x] **29. Headless Browser E2E Smoke Check & Updated `README.md`** ([notes](STUDY_NOTES.md#p4-browser-e2e-readme))
 - [x] **30. Read-Only Agentic Debug & Inspection CLI (`floorwatch.ps1`, `backend/cli.py`, `docs/AGENT_CLI.md`)**
+- [x] **31. Auto-Suggestions Overhaul & Interactive Stat Price / Corruption Curve (`GET /api/suggestions/stat-curve`, `stat_curve_chart.js`)**
 
 ---
 
@@ -70,18 +71,18 @@ Ordered from highest priority (`P0`) to lowest priority (`P4`). All root-cause n
 
 ## Offline Study Track (See [STUDY_NOTES.md](STUDY_NOTES.md))
 
-### Phase 1 — Ready Now (`Liminal Coil` ~438, `Threaded Light` ~86)
-- [ ] Data Hygiene & Distribution Audit ([notes](STUDY_NOTES.md#study-phase1-hygiene))
-- [ ] Residual & Calibration Check ([notes](STUDY_NOTES.md#study-phase1-residuals))
-- [ ] Simple Model Benchmarks vs. GBDT (Same 5-Fold Stratified Splits) ([notes](STUDY_NOTES.md#study-phase1-benchmarks))
-- [ ] Feature & Weight Ablation Study ([notes](STUDY_NOTES.md#study-phase1-ablation))
+### Phase 1 — Completed ([STUDY_REPORT_PHASE1.md](STUDY_REPORT_PHASE1.md), `studies/run_phase1_studies.py`)
+- [x] Data Hygiene & Distribution Audit ([notes](STUDY_NOTES.md#study-phase1-hygiene) · [report](STUDY_REPORT_PHASE1.md))
+- [x] Residual & Calibration Check ([notes](STUDY_NOTES.md#study-phase1-residuals) · [report](STUDY_REPORT_PHASE1.md))
+- [x] Simple Model Benchmarks vs. GBDT (Same 5-Fold Stratified Splits) ([notes](STUDY_NOTES.md#study-phase1-benchmarks) · [report](STUDY_REPORT_PHASE1.md))
+- [x] Feature & Weight Ablation Study ([notes](STUDY_NOTES.md#study-phase1-ablation) · [report](STUDY_REPORT_PHASE1.md))
 
-### Phase 2 — After 3–7 Days of Live Captures & `/fetch/` Verifications
-- [ ] Right-Censored Survival Analysis (`survival` / `flexsurv` or `lifelines`) ([notes](STUDY_NOTES.md#study-phase2-survival))
-- [ ] Hierarchical Variance Components (`lme4` / `brms`) ([notes](STUDY_NOTES.md#study-phase2-variance))
-- [ ] Chronological / Forward-Split Threshold Validation ([notes](STUDY_NOTES.md#study-phase2-forward-split))
-- [ ] Better Integration of Public Market Data for Deal Assertions ([notes](STUDY_NOTES.md#study-phase2-public-market))
-- [ ] Survey Open-Source Models & Mathematical Tools ([notes](STUDY_NOTES.md#study-phase2-oss-models))
+### Phase 2 — Completed ([STUDY_REPORT_PHASE2.md](STUDY_REPORT_PHASE2.md) · [STUDY_REPORT_PHASE2_SURVIVAL.md](STUDY_REPORT_PHASE2_SURVIVAL.md))
+- [x] Right-Censored Survival Analysis & Closed-Loop Alert Precision Baseline ([notes](STUDY_NOTES.md#study-phase2-survival) · [report](STUDY_REPORT_PHASE2_SURVIVAL.md) · `studies/run_phase2_survival_study.py`)
+- [x] Hierarchical Variance Components (`m = σ² / τ²`) ([notes](STUDY_NOTES.md#study-phase2-variance) · [report](STUDY_REPORT_PHASE2.md) · `studies/run_phase2_studies.py`)
+- [x] Chronological / Forward-Split Threshold Validation (`65%/35%`) ([notes](STUDY_NOTES.md#study-phase2-forward-split) · [report](STUDY_REPORT_PHASE2.md))
+- [x] Better Integration of Public Market Data for Deal Assertions ([notes](STUDY_NOTES.md#study-phase2-public-market) · [report](STUDY_REPORT_PHASE2.md))
+- [x] Survey & Live Head-to-Head Benchmark of Open-Source Models (`HGBDT` vs `LightGBM` vs `CatBoost` vs `MAPIE` vs `lifelines`) ([notes](STUDY_NOTES.md#study-phase2-oss-models) · [report](STUDY_REPORT_PHASE2.md))
 
 ---
 

@@ -1,12 +1,25 @@
 import { showToast } from "./api.js";
 import { initDiagnostics, loadDiagnostics } from "./diagnostics.js";
-import { loadEvents, syncLeagueFilterOptions } from "./feed.js";
+import {
+  flushPausedQueue,
+  loadEvents,
+  renderFeed,
+  syncLeagueFilterOptions,
+  updatePausedPill,
+} from "./feed.js";
+import {
+  applyLayoutPrefs,
+  bindFeedSorting,
+  bindSidebarControls,
+  syncSidebarInputsFromState,
+} from "./feed_filters.js";
 import { loadAlertStatus, loadFx, refreshFx, testAlert, toggleMute } from "./fx_audio.js";
+import { closeGuideModal, initGuideModal, openGuideModal } from "./guide_modal.js";
 import { initImportModal, openImportModal } from "./import_modal.js";
 import { initItemPicker, openItemPicker } from "./item_picker.js";
 import { refreshMarketData } from "./market_prior.js";
 import { connectStream } from "./sse.js";
-import { saveBrowserAlertsPref, state } from "./state.js";
+import { loadUiPrefs, saveBrowserAlertsPref, saveUiPrefs, state } from "./state.js";
 import { initSuggestions, loadSuggestions } from "./suggestions.js";
 import { loadWatchlists } from "./watchlists.js";
 
@@ -32,6 +45,37 @@ export function switchView(viewName) {
   if (activeView === "diagnostics") loadDiagnostics();
 }
 
+function bindGlobalShortcuts() {
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") {
+      closeGuideModal();
+      const imp = document.getElementById("import-modal");
+      if (imp && !imp.hidden) imp.hidden = true;
+      const pick = document.getElementById("picker-modal");
+      if (pick && !pick.hidden) pick.hidden = true;
+      return;
+    }
+    if (ev.key === "/" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      const target = ev.target;
+      const tag = target && target.tagName ? target.tagName.toUpperCase() : "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (target && target.isContentEditable)) {
+        return;
+      }
+      const searchInput = document.getElementById("filter-search-text");
+      if (searchInput) {
+        ev.preventDefault();
+        switchView("monitor");
+        if (state.sidebarCollapsed) {
+          state.sidebarCollapsed = false;
+          saveUiPrefs();
+          applyLayoutPrefs();
+        }
+        searchInput.focus();
+      }
+    }
+  });
+}
+
 export function bindControls() {
   const tabsBar = document.querySelector(".view-tabs");
   if (tabsBar) {
@@ -43,15 +87,9 @@ export function bindControls() {
   }
 
   document.getElementById("btn-refresh-fx").addEventListener("click", refreshFx);
-  document.getElementById("btn-test-t1").addEventListener("click", function () {
-    testAlert(1);
-  });
-  document.getElementById("btn-test-t2").addEventListener("click", function () {
-    testAlert(2);
-  });
-  document.getElementById("btn-test-t3").addEventListener("click", function () {
-    testAlert(3);
-  });
+  document.getElementById("btn-test-t1").addEventListener("click", function () { testAlert(1); });
+  document.getElementById("btn-test-t2").addEventListener("click", function () { testAlert(2); });
+  document.getElementById("btn-test-t3").addEventListener("click", function () { testAlert(3); });
   document.getElementById("btn-mute").addEventListener("click", toggleMute);
   document.getElementById("btn-reload-watchlists").addEventListener("click", async function () {
     await loadWatchlists();
@@ -59,12 +97,47 @@ export function bindControls() {
       loadEvents();
     }
   });
+
   const refreshMarketBtn = document.getElementById("btn-refresh-market");
   if (refreshMarketBtn) refreshMarketBtn.addEventListener("click", () => refreshMarketData(refreshMarketBtn));
   const openPickerBtn = document.getElementById("btn-open-picker");
   if (openPickerBtn) openPickerBtn.addEventListener("click", openItemPicker);
   const openImportBtn = document.getElementById("btn-open-import");
   if (openImportBtn) openImportBtn.addEventListener("click", openImportModal);
+  const openGuideBtn = document.getElementById("btn-open-guide");
+  if (openGuideBtn) openGuideBtn.addEventListener("click", openGuideModal);
+
+  const toggleSidebarBtn = document.getElementById("btn-toggle-sidebar");
+  if (toggleSidebarBtn) {
+    toggleSidebarBtn.addEventListener("click", function () {
+      state.sidebarCollapsed = !state.sidebarCollapsed;
+      saveUiPrefs();
+      applyLayoutPrefs();
+    });
+  }
+  const densityBtn = document.getElementById("btn-density");
+  if (densityBtn) {
+    densityBtn.addEventListener("click", function () {
+      state.compactRows = !state.compactRows;
+      saveUiPrefs();
+      applyLayoutPrefs();
+    });
+  }
+  const pauseBtn = document.getElementById("btn-pause-feed");
+  if (pauseBtn) {
+    pauseBtn.addEventListener("click", function () {
+      state.feedPaused = !state.feedPaused;
+      if (!state.feedPaused) {
+        flushPausedQueue();
+      } else {
+        updatePausedPill();
+      }
+    });
+  }
+  const pausedPill = document.getElementById("paused-pill");
+  if (pausedPill) {
+    pausedPill.addEventListener("click", flushPausedQueue);
+  }
 
   const browserAlertsChk = document.getElementById("chk-browser-alerts");
   if (browserAlertsChk) {
@@ -84,58 +157,51 @@ export function bindControls() {
     });
   }
 
-  const leagueSelect = document.getElementById("filter-league");
-  if (leagueSelect) {
-    leagueSelect.addEventListener("change", function (ev) {
-      state.filterLeague = ev.target.value || "";
-      loadEvents();
-    });
-  }
-
   const watchlistSelect = document.getElementById("filter-watchlist");
-  if (watchlistSelect) {
-    watchlistSelect.addEventListener("change", function (ev) {
-      const val = ev.target.value || "";
-      if (val.startsWith("item:")) {
-        state.filterItemName = val.slice(5);
-        state.filterSearchId = "";
-      } else {
-        state.filterItemName = "";
-        state.filterSearchId = val;
+  if (watchlistSelect && typeof MutationObserver !== "undefined") {
+    const wlObserver = new MutationObserver(function () {
+      if (syncLeagueFilterOptions()) {
+        loadEvents();
       }
-      loadEvents();
     });
-    if (typeof MutationObserver !== "undefined") {
-      const wlObserver = new MutationObserver(function () {
-        if (syncLeagueFilterOptions()) {
-          loadEvents();
-        }
-      });
-      wlObserver.observe(watchlistSelect, { childList: true });
-    }
+    wlObserver.observe(watchlistSelect, { childList: true });
   }
 
-  const tierGroup = document.getElementById("filter-tier-group");
-  tierGroup.addEventListener("click", function (ev) {
-    const btn = ev.target.closest(".seg-btn");
-    if (!btn) {
-      return;
-    }
-    const nextTier = Number(btn.getAttribute("data-min-tier") || "0");
-    state.filterMinTier = Number.isFinite(nextTier) ? nextTier : 0;
-    tierGroup.querySelectorAll(".seg-btn").forEach(function (node) {
-      node.classList.toggle("active", node === btn);
-    });
-    loadEvents();
+  bindSidebarControls({
+    onFilterChange: function ({ reload } = {}) {
+      if (reload) loadEvents();
+      else renderFeed();
+    },
+    onLimitChange: function () {
+      loadEvents();
+    },
+    onReset: function () {
+      loadEvents();
+    },
   });
+  bindFeedSorting(renderFeed);
+  bindGlobalShortcuts();
 }
 
 export async function init() {
+  loadUiPrefs();
+  applyLayoutPrefs();
+  syncSidebarInputsFromState();
+  updatePausedPill();
   bindControls();
+  initGuideModal();
   initImportModal();
   initItemPicker();
-  await Promise.all([loadFx(), loadAlertStatus(), loadWatchlists(), loadEvents(), initSuggestions(), initDiagnostics()]);
+  await Promise.allSettled([
+    loadFx(),
+    loadAlertStatus(),
+    loadWatchlists(),
+    loadEvents(),
+    initSuggestions(),
+    initDiagnostics(),
+  ]);
   syncLeagueFilterOptions();
+  syncSidebarInputsFromState();
   connectStream();
 }
 

@@ -1,16 +1,10 @@
 import { copyText, el, safeHttpUrl } from "./api.js";
 import { toggleDesiredMod } from "./desired_editor.js";
 import {
-  fmtDealScore,
-  fmtExalt,
-  fmtInt,
-  fmtListingAge,
-  fmtNum,
-  fmtPctFraction,
-  fmtSigma,
-  fmtSignedExalt,
-  fmtTopPct,
+  fmtDealScore, fmtExalt, fmtInt, fmtListingAge, fmtNum,
+  fmtPctFraction, fmtSigma, fmtSignedExalt, fmtTopPct,
 } from "./format.js";
+import { buildHitVerdict, fmtModeLabel, fmtModeTitle, humanizeBucketKey } from "./humanize.js";
 import { state } from "./state.js";
 import { toggleModPolarity } from "./watchlists.js";
 
@@ -117,6 +111,20 @@ export function buildDetailRow(hit) {
   td.colSpan = 11;
 
   const panel = el("div", "detail-panel");
+  const tier = Math.max(0, Math.min(3, Number(hit.tier) || 0));
+  const mode = hit.mode || "pareto_only";
+  const bktInfo = humanizeBucketKey(hit.bucket_key);
+
+  // Top: 1-line human-readable Verdict Banner spanning full width
+  const banner = el("div", `verdict-banner tier-${tier}`);
+  banner.appendChild(el("span", "verdict-text", buildHitVerdict(hit)));
+  const bannerTags = el("div", "verdict-tags");
+  bktInfo.tags.forEach((t) => bannerTags.appendChild(el("span", "chip mono", t)));
+  const modeBadge = el("span", "badge " + (mode === "dual" ? "badge-dual" : "badge-pareto"), fmtModeLabel(mode));
+  modeBadge.title = fmtModeTitle(mode);
+  bannerTags.appendChild(modeBadge);
+  banner.appendChild(bannerTags);
+  panel.appendChild(banner);
 
   // Left: Mod roll bars & socketed runes
   const modCol = el("div");
@@ -176,14 +184,10 @@ export function buildDetailRow(hit) {
   const diagGrid = el("div", "diag-grid");
   diagGrid.appendChild(buildDiagBox("Deal Score", fmtDealScore(hit.deal_score), DEAL_SCORE_TIP));
   diagGrid.appendChild(buildDiagBox("Listed Age", ageInfo.text));
-  diagGrid.appendChild(buildDiagBox("Model P50 Fair Value", fmtExalt(hit.model_median_exalt)));
-  diagGrid.appendChild(buildDiagBox("Expected Profit (P50)", fmtSignedExalt(hit.expected_profit_exalt)));
+  diagGrid.appendChild(buildDiagBox("Fair Value (P50)", fmtExalt(hit.model_median_exalt)));
+  diagGrid.appendChild(buildDiagBox("Est. Profit (P50)", fmtSignedExalt(hit.expected_profit_exalt)));
   diagGrid.appendChild(buildDiagBox("Gold Fee", fmtInt(hit.fee_gold)));
   diagGrid.appendChild(buildDiagBox("Ex / 10k Gold", fmtExalt(hit.exalt_per_10k_gold)));
-  diagGrid.appendChild(buildDiagBox("Weighted Roll Top %", fmtTopPct(hit.weighted_roll_top_pct)));
-  diagGrid.appendChild(buildDiagBox("Spread %", fmtPctFraction(hit.spread_ratio)));
-  diagGrid.appendChild(buildDiagBox("SNR (σ)", fmtSigma(hit.snr_sigma), SNR_TIP));
-  diagGrid.appendChild(buildDiagBox("Bucket σ", fmtNum(hit.bucket_sigma, 3)));
   metaCol.appendChild(diagGrid);
 
   const itemStatsRow = el("div", "meta-row");
@@ -238,86 +242,78 @@ export function buildDetailRow(hit) {
   itemStatsRow.appendChild(itemStatsVal);
   metaCol.appendChild(itemStatsRow);
 
+  // Player-facing Seller & Quick Copy actions
+  if (hit.account_name || hit.listing_id) {
+    const sellerRow = el("div", "meta-row");
+    sellerRow.appendChild(el("span", "meta-label", "Seller & Listing"));
+    const sellerVal = el("div", "meta-val");
+    if (hit.account_name) {
+      sellerVal.appendChild(el("span", "chip mono", "Seller: " + hit.account_name));
+      const copySellerBtn = el("button", "copy-btn", "Copy Seller");
+      copySellerBtn.type = "button";
+      copySellerBtn.addEventListener("click", (ev) => { ev.stopPropagation(); copyText(hit.account_name, "seller"); });
+      sellerVal.appendChild(copySellerBtn);
+    }
+    if (hit.listing_id) {
+      const copyIdBtn = el("button", "copy-btn", "Copy ID");
+      copyIdBtn.type = "button";
+      copyIdBtn.addEventListener("click", (ev) => { ev.stopPropagation(); copyText(hit.listing_id, "listing ID"); });
+      sellerVal.appendChild(copyIdBtn);
+    }
+    sellerRow.appendChild(sellerVal);
+    metaCol.appendChild(sellerRow);
+  }
+
+  // Collapsible Technical Scoring Details (collapsed by default)
+  const tech = document.createElement("details");
+  tech.className = "tech-details";
+  tech.appendChild(el("summary", "", "Technical Scoring Details"));
+
+  const techGrid = el("div", "diag-grid");
+  techGrid.appendChild(buildDiagBox("SNR (σ)", fmtSigma(hit.snr_sigma), SNR_TIP));
+  techGrid.appendChild(buildDiagBox("Bucket σ", fmtNum(hit.bucket_sigma, 3)));
+  techGrid.appendChild(buildDiagBox("Spread %", fmtPctFraction(hit.spread_ratio)));
+  techGrid.appendChild(buildDiagBox("Weighted Roll Top %", fmtTopPct(hit.weighted_roll_top_pct)));
+  tech.appendChild(techGrid);
+
   const bucketRow = el("div", "meta-row");
+  bucketRow.style.marginTop = "8px";
   bucketRow.appendChild(el("span", "meta-label", "Bucket Key"));
   const bucketVal = el("div", "meta-val");
   bucketVal.appendChild(el("span", "chip mono", hit.bucket_key || "—"));
-  if (hit.bucket_fallback) {
-    bucketVal.appendChild(el("span", "badge badge-warn", "Fallback bucket"));
-  }
-  if (hit.pareto_soft) {
-    bucketVal.appendChild(el("span", "badge badge-warn", "Soft Pareto"));
-  }
-  if (hit.pareto_outlier_trimmed) {
-    bucketVal.appendChild(el("span", "badge badge-info", "Outlier Trimmed"));
-  }
-  if (hit.new_market_high_roll) {
-    bucketVal.appendChild(el("span", "badge badge-high-roll", "New Market High Roll"));
-  }
+  if (hit.bucket_fallback) bucketVal.appendChild(el("span", "badge badge-warn", "Fallback bucket"));
+  if (hit.pareto_soft) bucketVal.appendChild(el("span", "badge badge-warn", "Soft Pareto"));
+  if (hit.pareto_outlier_trimmed) bucketVal.appendChild(el("span", "badge badge-info", "Outlier Trimmed"));
+  if (hit.new_market_high_roll) bucketVal.appendChild(el("span", "badge badge-high-roll", "New Market High Roll"));
   bucketRow.appendChild(bucketVal);
-  metaCol.appendChild(bucketRow);
+  tech.appendChild(bucketRow);
 
   const statusRow = el("div", "meta-row");
+  statusRow.style.marginTop = "6px";
   statusRow.appendChild(el("span", "meta-label", "Listing & Alert"));
   const statusVal = el("div", "meta-val");
-  if (hit.account_name) {
-    statusVal.appendChild(el("span", "chip mono", "Seller: " + hit.account_name));
-    const copySellerBtn = el("button", "copy-btn", "Copy Seller");
-    copySellerBtn.type = "button";
-    copySellerBtn.addEventListener("click", function (ev) {
-      ev.stopPropagation();
-      copyText(hit.account_name, "seller");
-    });
-    statusVal.appendChild(copySellerBtn);
-  }
   statusVal.appendChild(el("span", "chip mono", "id: " + (hit.listing_id || "—")));
-  if (hit.listing_id) {
-    const copyIdBtn = el("button", "copy-btn", "Copy ID");
-    copyIdBtn.type = "button";
-    copyIdBtn.addEventListener("click", function (ev) {
-      ev.stopPropagation();
-      copyText(hit.listing_id, "listing ID");
-    });
-    statusVal.appendChild(copyIdBtn);
-  }
   const rawSource = String(hit.source || "live");
-  const sourceClass =
-    rawSource === "passive"
-      ? "badge-source-passive"
-      : rawSource === "bootstrap"
-        ? "badge-source-bootstrap"
-        : "badge-source-live";
+  const sourceClass = rawSource === "passive" ? "badge-source-passive" : rawSource === "bootstrap" ? "badge-source-bootstrap" : "badge-source-live";
   statusVal.appendChild(el("span", "badge " + sourceClass, "Source: " + rawSource));
-  statusVal.appendChild(
-    el(
-      "span",
-      "badge " + (hit.fx_status === "ok" ? "badge-dual" : "badge-warn"),
-      "fx: " + (hit.fx_status || "unknown")
-    )
-  );
-  statusVal.appendChild(
-    el(
-      "span",
-      "badge " + (hit.alert_dispatched ? "badge-tier-1" : "badge-neutral"),
-      hit.alert_dispatched ? "Alert Sent" : "No Alert"
-    )
-  );
+  statusVal.appendChild(el("span", "badge " + (hit.fx_status === "ok" ? "badge-dual" : "badge-warn"), "fx: " + (hit.fx_status || "unknown")));
+  statusVal.appendChild(el("span", "badge " + (hit.alert_dispatched ? "badge-tier-1" : "badge-neutral"), hit.alert_dispatched ? "Alert Sent" : "No Alert"));
   statusRow.appendChild(statusVal);
-  metaCol.appendChild(statusRow);
+  tech.appendChild(statusRow);
 
   const compRow = el("div", "meta-row");
+  compRow.style.marginTop = "6px";
   compRow.appendChild(el("span", "meta-label", "Comparable IDs"));
   const comps = Array.isArray(hit.comparable_ids) ? hit.comparable_ids : [];
   if (comps.length === 0) {
     compRow.appendChild(el("span", "item-base", "None"));
   } else {
     const chips = el("div", "chip-list");
-    comps.forEach(function (cid) {
-      chips.appendChild(el("span", "chip mono", cid));
-    });
+    comps.forEach((cid) => chips.appendChild(el("span", "chip mono", cid)));
     compRow.appendChild(chips);
   }
-  metaCol.appendChild(compRow);
+  tech.appendChild(compRow);
+  metaCol.appendChild(tech);
 
   const wl = state.watchlistById.get(hit.search_id);
   const safeSearchUrl = wl ? safeHttpUrl(wl.search_url) : null;

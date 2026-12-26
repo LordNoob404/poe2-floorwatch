@@ -16,6 +16,8 @@ class DesiredPref(BaseModel):
     required: bool = False
     polarity: Literal["higher", "lower"] = "higher"
     label: str | None = None
+    prefer_over_roll: bool = False
+    require_over_roll: bool = False
 
 
 class LogEntry(BaseModel):

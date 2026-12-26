@@ -6,12 +6,13 @@ import asyncio
 import inspect
 import logging
 import os
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.api.common import _watchlist_not_found_exc
-from app.features.corruption import is_shared_item_group
+from app.features.corruption import is_shared_item_group, pool_model_key
+from app.ml.stat_curve import compute_stat_price_curve
 from app.schemas import ModelDiagnostics, WatchlistConfigPatch
 from app.schemas_v2 import SuggestionActionResponse, WatchlistSuggestion
 
@@ -103,6 +104,104 @@ def _load_wl_training_listings(repo: Any, wl: Any) -> list[dict[str, Any]]:
     if is_shared_item_group(wl.item_group) and wl.item_group and hasattr(repo, "get_pool_training_listings"):
         return repo.get_pool_training_listings(wl.league, wl.item_group, instant_buyout_only=wl.instant_buyout_only, include_raw=False)
     return repo.get_training_listings(wl.search_id, instant_buyout_only=wl.instant_buyout_only, include_raw=False)
+
+
+def _resolve_stat_curve_watchlist(
+    repo: Any,
+    search_id: str | None,
+    item_group: str | None,
+    league: str | None,
+) -> Any:
+    cleaned_sid = (search_id or "").strip() or None
+    if cleaned_sid is not None:
+        wl = repo.get_watchlist(cleaned_sid)
+        if wl is None:
+            raise _watchlist_not_found_exc(cleaned_sid)
+        return wl
+    cleaned_ig = (item_group or "").strip() or None
+    cleaned_lg = (league or "").strip() or None
+    if cleaned_ig is not None:
+        if cleaned_lg is not None and is_shared_item_group(cleaned_ig) and hasattr(repo, "find_pool_watchlist"):
+            wl = repo.find_pool_watchlist(cleaned_lg, cleaned_ig)
+            if wl is not None:
+                return wl
+        matches = [
+            w for w in repo.list_watchlists()
+            if (w.item_group or "").strip().lower() == cleaned_ig.lower()
+            and (cleaned_lg is None or (w.league or "").strip().lower() == cleaned_lg.lower())
+        ]
+        if not matches:
+            raise HTTPException(status_code=404, detail=f"No watchlist found for item_group '{cleaned_ig}'")
+        return max(matches, key=lambda w: (int(w.pool_listing_count or w.listing_count or 0), int(w.listing_count or 0)))
+    candidates = [
+        w for w in repo.list_watchlists()
+        if cleaned_lg is None or (w.league or "").strip().lower() == cleaned_lg.lower()
+    ]
+    if not candidates:
+        raise HTTPException(status_code=404, detail="No watchlists found")
+    return max(candidates, key=lambda w: (int(w.pool_listing_count or w.listing_count or 0), int(w.listing_count or 0)))
+
+
+def _safe_get_bundle(request: Request, model_key: str, search_id: str) -> dict[str, Any] | None:
+    scorer = getattr(request.app.state, "scorer", None)
+    if scorer is None or not hasattr(scorer, "_get_bundle"):
+        return None
+    try:
+        bundle = scorer._get_bundle(model_key)
+        if bundle is None and model_key != search_id:
+            bundle = scorer._get_bundle(search_id)
+        return bundle if isinstance(bundle, dict) else None
+    except Exception as exc:
+        logger.debug("Stat curve bundle lookup failed for %s: %s", model_key, exc)
+        return None
+
+
+@router.get("/suggestions/stat-curve")
+async def get_stat_price_curve(
+    request: Request,
+    search_id: str | None = Query(default=None),
+    item_group: str | None = Query(default=None),
+    league: str | None = Query(default=None),
+    stat_hash: str | None = Query(default=None),
+    corrupted: Literal["all", "clean", "corrupted"] = Query(default="all"),
+    sockets: int | None = Query(default=None, ge=0),
+    active_only: bool = Query(default=True),
+) -> dict[str, Any]:
+    """Return quantile price curve, step costs, and Vaal over-roll multipliers for a stat."""
+    repo = request.app.state.repo
+    wl = _resolve_stat_curve_watchlist(repo, search_id, item_group, league)
+    if active_only:
+        if is_shared_item_group(wl.item_group) and wl.item_group and hasattr(repo, "get_pool_active_listings"):
+            listings = repo.get_pool_active_listings(
+                wl.league, wl.item_group, instant_buyout_only=wl.instant_buyout_only, include_raw=False
+            )
+        else:
+            listings = repo.get_active_listings(
+                wl.search_id, instant_buyout_only=wl.instant_buyout_only, include_raw=False
+            )
+    else:
+        listings = _load_wl_training_listings(repo, wl)
+    mkey = pool_model_key(wl.league, wl.item_group, wl.search_id)
+    bundle = _safe_get_bundle(request, mkey, wl.search_id)
+    mod_weights = bundle.get("mod_weights") if isinstance(bundle, dict) else None
+    curve = await asyncio.to_thread(
+        compute_stat_price_curve,
+        listings,
+        stat_hash=(stat_hash or "").strip() or None,
+        corrupted=corrupted,
+        sockets=sockets,
+        mod_weights=mod_weights,
+        polarity_overrides=wl.config.polarity_overrides if wl.config else None,
+        use_net_rune_price=bool(wl.config.use_net_rune_price) if wl.config else False,
+        bundle=bundle,
+    )
+    return {
+        "item_name": wl.item_name or wl.label,
+        "item_group": wl.item_group or f"search:{wl.search_id}",
+        "league": wl.league,
+        "search_id": wl.search_id,
+        **curve,
+    }
 
 
 @router.get("/suggestions", response_model=list[WatchlistSuggestion])

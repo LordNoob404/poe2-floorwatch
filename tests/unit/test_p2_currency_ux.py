@@ -98,9 +98,9 @@ def test_index_html_fx_bar_and_floor_info_tips() -> None:
     for elem_id in ('id="fx-regal"', 'id="fx-alch"', 'id="btn-fx-all"', 'id="fx-all-panel"', 'id="fx-all-list"'):
         assert elem_id in html
     assert "info-tip" in html
-    assert "Pareto Floor" in html and "dominance floor" in html.lower()
-    assert "Model Floor" in html and "quantile regression" in html.lower()
-    assert "Effective Floor" in html and "min consensus" in html.lower()
+    assert "Similar Floor" in html and "dominance floor" in html.lower()
+    assert "ML Floor" in html and "quantile regression" in html.lower()
+    assert "Est. Floor" in html and "min consensus" in html.lower()
 
 
 def test_fx_audio_all_fx_dropdown_and_css() -> None:
@@ -130,7 +130,7 @@ def test_info_tips_in_watchlist_desired_and_feed_modules() -> None:
 
     feed_js = (STATIC_DIR / "js" / "feed.js").read_text(encoding="utf-8")
     detail_js = (STATIC_DIR / "js" / "feed_detail.js").read_text(encoding="utf-8")
-    assert "DEAL_SCORE_TIP" in feed_js and "makeInfoTip" in feed_js
+    assert "DEAL_SCORE_TIP" in feed_js and "makeInfoTip" in detail_js
     assert "0–100" in detail_js and "SNR (σ)" in detail_js and "bucket σ" in detail_js
     assert "info-tip" in detail_js
 

@@ -1,5 +1,12 @@
-import { el, fetchEvents, safeHttpUrl, showToast } from "./api.js";
-import { buildDetailRow, DEAL_SCORE_TIP, makeInfoTip } from "./feed_detail.js";
+import { apiJson, el, safeHttpUrl, showToast } from "./api.js";
+import { buildDetailRow, DEAL_SCORE_TIP } from "./feed_detail.js";
+import {
+  hitMatchesAllFilters,
+  renderActiveFilterChips,
+  sortEvents,
+  syncModFilterOptions,
+  updateSortIndicators,
+} from "./feed_filters.js";
 import {
   dealScoreBadgeClass,
   fmtDealScore,
@@ -10,7 +17,51 @@ import {
   fmtTimeShort,
   fmtTopPct,
 } from "./format.js";
+import { fmtModeLabel, fmtModeTitle } from "./humanize.js";
 import { hitKey, MAX_FEED_EVENTS, pruneExpandedKeys, state } from "./state.js";
+
+function clampLimit(val) {
+  const n = Math.round(Number(val));
+  return Number.isFinite(n) ? Math.max(20, Math.min(500, n)) : 100;
+}
+
+function dedupeInsert(list, hit, cap) {
+  const key = hitKey(hit);
+  const crossDedupe = !state.filterSearchId;
+  const idx = list.findIndex((item) => {
+    if (hitKey(item) === key) return true;
+    return crossDedupe && item.listing_id && item.listing_id === hit.listing_id && item.listed_raw === hit.listed_raw;
+  });
+  if (idx >= 0) list.splice(idx, 1);
+  list.unshift(hit);
+  if (list.length > cap) list.length = cap;
+}
+
+export function updatePausedPill() {
+  const pill = document.getElementById("paused-pill");
+  const pauseBtn = document.getElementById("btn-pause-feed");
+  const n = Array.isArray(state.pausedQueue) ? state.pausedQueue.length : 0;
+  if (pill) {
+    pill.hidden = !state.feedPaused || n === 0;
+    pill.textContent = `${n} new — apply`;
+  }
+  if (pauseBtn) {
+    pauseBtn.textContent = state.feedPaused ? "Resume" : "Pause";
+    pauseBtn.setAttribute("aria-pressed", String(Boolean(state.feedPaused)));
+    pauseBtn.classList.toggle("btn-active", Boolean(state.feedPaused));
+  }
+}
+
+export function flushPausedQueue() {
+  const queued = Array.isArray(state.pausedQueue) ? state.pausedQueue.slice().reverse() : [];
+  state.pausedQueue = [];
+  const cap = Math.max(MAX_FEED_EVENTS, clampLimit(state.filterLimit));
+  queued.forEach((hit) => dedupeInsert(state.events, hit, cap));
+  updatePausedPill();
+  pruneExpandedKeys();
+  syncModFilterOptions();
+  renderFeed();
+}
 
 export function resolveHitLeague(hit) {
   if (!hit || !hit.search_id) {
@@ -77,35 +128,23 @@ export function syncLeagueFilterOptions() {
 }
 
 export function eventMatchesFilter(hit) {
-  if (state.filterLeague) {
-    const hitLeague = resolveHitLeague(hit);
-    if (hitLeague.toLowerCase() !== state.filterLeague.toLowerCase()) {
-      return false;
-    }
-  }
-  if (state.filterItemName) {
-    if (String(hit.item_name || "").toLowerCase() !== state.filterItemName.toLowerCase()) {
-      return false;
-    }
-  } else if (state.filterSearchId && hit.search_id !== state.filterSearchId) {
-    return false;
-  }
-  if ((hit.tier || 0) < state.filterMinTier) {
-    return false;
-  }
-  return true;
+  return hitMatchesAllFilters(hit, resolveHitLeague);
 }
 
 export function renderFeed() {
   const tbody = document.getElementById("feed-tbody");
   const countEl = document.getElementById("feed-count");
-  const filtered = state.events.filter(eventMatchesFilter);
+  const filtered = sortEvents(state.events.filter(eventMatchesFilter));
 
-  countEl.textContent = filtered.length + (filtered.length === 1 ? " hit" : " hits");
+  updateSortIndicators();
+  renderActiveFilterChips(renderFeed);
 
-  while (tbody.firstChild) {
-    tbody.removeChild(tbody.firstChild);
-  }
+  const label = filtered.length === 1 ? " hit" : " hits";
+  countEl.textContent = filtered.length !== state.events.length
+    ? `${filtered.length} / ${state.events.length}${label}` : `${filtered.length}${label}`;
+  countEl.title = `${state.events.length} loaded in memory`;
+
+  while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
 
   if (filtered.length === 0) {
     const emptyTr = el("tr", "empty-row");
@@ -164,7 +203,6 @@ export function renderFeed() {
       dsBadge.title = "Deal Score — " + DEAL_SCORE_TIP;
       dsBadge.setAttribute("aria-label", "Deal Score " + fmtDealScore(hit.deal_score) + ". " + DEAL_SCORE_TIP);
       nameLine.appendChild(dsBadge);
-      nameLine.appendChild(makeInfoTip(DEAL_SCORE_TIP, "info-tip-down"));
     }
     if (typeof hit.player_fit_score === "number" && Number.isFinite(hit.player_fit_score)) {
       const fitVal = Math.round(hit.player_fit_score);
@@ -240,9 +278,9 @@ export function renderFeed() {
     // Mode badge
     const modeTd = el("td");
     const mode = hit.mode || "pareto_only";
-    modeTd.appendChild(
-      el("span", "badge " + (mode === "dual" ? "badge-dual" : "badge-pareto"), mode)
-    );
+    const modeBadge = el("span", "badge " + (mode === "dual" ? "badge-dual" : "badge-pareto"), fmtModeLabel(mode));
+    modeBadge.title = fmtModeTitle(mode);
+    modeTd.appendChild(modeBadge);
     tr.appendChild(modeTd);
 
     // Tier badge
@@ -259,53 +297,33 @@ export function renderFeed() {
 }
 
 export function upsertEvent(hit) {
-  if (!hit || typeof hit !== "object") {
+  if (!hit || typeof hit !== "object") return;
+  if (state.filterLeague && resolveHitLeague(hit).toLowerCase() !== state.filterLeague.toLowerCase()) return;
+  if (state.feedPaused) {
+    if (!Array.isArray(state.pausedQueue)) state.pausedQueue = [];
+    dedupeInsert(state.pausedQueue, hit, 500);
+    updatePausedPill();
     return;
   }
-  if (state.filterLeague) {
-    const hitLeague = resolveHitLeague(hit);
-    if (hitLeague.toLowerCase() !== state.filterLeague.toLowerCase()) {
-      return;
-    }
-  }
-  const key = hitKey(hit);
-  const crossDedupe = !state.filterSearchId;
-  const existingIdx = state.events.findIndex(function (item) {
-    if (hitKey(item) === key) {
-      return true;
-    }
-    if (
-      crossDedupe &&
-      item.listing_id &&
-      item.listing_id === hit.listing_id &&
-      item.listed_raw === hit.listed_raw
-    ) {
-      return true;
-    }
-    return false;
-  });
-  if (existingIdx >= 0) {
-    state.events.splice(existingIdx, 1);
-  }
-  state.events.unshift(hit);
-  if (state.events.length > MAX_FEED_EVENTS) {
-    state.events.length = MAX_FEED_EVENTS;
-  }
+  dedupeInsert(state.events, hit, Math.max(MAX_FEED_EVENTS, clampLimit(state.filterLimit)));
   pruneExpandedKeys();
+  syncModFilterOptions();
   renderFeed();
 }
 
 export async function loadEvents() {
   try {
-    const data = await fetchEvents({
-      searchId: state.filterSearchId,
-      itemName: state.filterItemName,
-      league: state.filterLeague,
-      minTier: state.filterMinTier,
-      limit: 100,
-    });
+    const params = new URLSearchParams();
+    if (state.filterItemName) params.set("item_name", state.filterItemName);
+    else if (state.filterSearchId) params.set("search_id", state.filterSearchId);
+    const league = state.filterLeague ? String(state.filterLeague).trim() : "";
+    if (league) params.set("league", league);
+    params.set("min_tier", String(state.filterMinTier ?? 0));
+    params.set("limit", String(clampLimit(state.filterLimit)));
+    const data = await apiJson("/api/events?" + params.toString());
     state.events = Array.isArray(data) ? data : [];
     pruneExpandedKeys();
+    syncModFilterOptions();
     renderFeed();
   } catch (err) {
     showToast("Failed to load events: " + err.message, "err");

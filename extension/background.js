@@ -124,7 +124,7 @@
     return { started: true, status: bootstrapper.getStatus() };
   }
 
-  async function handleMessage(message) {
+  async function handleMessage(message, sender) {
     if (!message || typeof message.type !== "string") return { error: "Invalid message." };
     switch (message.type) {
       case "REFRESH_SOLD_IDS":
@@ -162,6 +162,24 @@
           liveMonitor.recordLiveTab(state.tabId, state.search.searchId, state.tabUrl);
         }
         return state;
+      }
+      case "LIVE_WS_STATE": {
+        const senderTabId = sender && sender.tab && typeof sender.tab.id === "number" ? sender.tab.id : null;
+        const tabId = typeof message.tabId === "number" ? message.tabId : senderTabId;
+        if (tabId === null || !liveMonitor) return { ok: false };
+        const url = typeof message.url === "string" ? message.url : (sender && sender.tab && sender.tab.url) || "";
+        const observedAt = typeof message.observedAt === "number" ? message.observedAt : Date.now();
+        const entry = liveMonitor.recordWsState(tabId, message.wsState, url, observedAt);
+        if (entry && logger && entry.prevWsState !== entry.wsState) {
+          const searchId = entry.searchId || extractTabSearchId(url) || "";
+          const meta = { tabId, prevWsState: entry.prevWsState, wsState: entry.wsState };
+          if (entry.wsState === "disconnected") logger.warn("live_monitor", "Live tab WebSocket disconnected", meta, searchId);
+          else if (entry.wsState === "reconnecting") logger.warn("live_monitor", "Live tab WebSocket reconnecting", meta, searchId);
+          else if (entry.wsState === "connected" && (entry.prevWsState === "disconnected" || entry.prevWsState === "reconnecting")) {
+            logger.info("live_monitor", "Live tab WebSocket recovered", meta, searchId);
+          }
+        }
+        return { ok: Boolean(entry), wsState: entry ? entry.wsState : "unknown" };
       }
       case "GET_LIVE_HEALTH":
         return liveMonitor ? liveMonitor.getSnapshot() : { status: "backend_offline", backendOnline: false, liveTabCount: 0, errorCount: 0, queueDepth: 0, tabs: [] };
@@ -212,7 +230,7 @@
     });
   }
   if (ext.runtime && ext.runtime.onMessage) {
-    ext.runtime.onMessage.addListener((message) => handleMessage(message));
+    ext.runtime.onMessage.addListener((message, sender) => handleMessage(message, sender));
   }
   if (liveMonitor) {
     const retryTimer = setInterval(() => {

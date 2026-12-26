@@ -20,11 +20,12 @@ from app.ml.features_matrix import (
     compute_feature_schema_and_weights,
 )
 from app.ml.hierarchy import (
-    _HIER_SHRINK_M_SIGMA, _MIN_SIGMA, _bucket_hierarchy, _build_mad_upper_cutoff,
-    _fit_hierarchical_baselines, _fit_hierarchical_sigmas, _lookup_baselines,
-    _lookup_hierarchical, model_artifact_path, weighted_mad_sigma, weighted_median,
+    _MIN_SIGMA, _bucket_hierarchy, _build_mad_upper_cutoff, _fit_hierarchical_baselines,
+    _fit_hierarchical_sigmas, _lookup_baselines, _lookup_hierarchical, canonical_enchant_key,
+    estimate_pool_shrinkage, model_artifact_path, weighted_mad_sigma, weighted_median,
     weighted_pinball_loss, weighted_quantile,
 )
+from app.ml.variants import attach_variant_to_rows, discover_mutually_exclusive_variants, extract_variant_tag
 from app.schemas import ExtractedItem, ModelDiagnostics
 
 MIN_DUAL_SAMPLES = 20
@@ -85,22 +86,14 @@ def _filter_clean_rows_with_weights(
         ):
             feats = {**feats, "socketed_value_exalt": float(raw_sock_val)}
         raw_price = row.get("price_exalt")
-        if use_net_rune_price:
-            raw_net = row.get("net_price_exalt")
-            if raw_net is None:
-                raw_net = feats.get("net_price_exalt")
-            if isinstance(raw_net, (int, float)) and not isinstance(raw_net, bool) and math.isfinite(float(raw_net)) and float(raw_net) > 0.0:
-                raw_price = raw_net
-            elif (
-                isinstance(raw_price, (int, float))
-                and not isinstance(raw_price, bool)
-                and math.isfinite(float(raw_price))
-            ):
-                eff_sv = feats.get("socketed_value_exalt")
-                if isinstance(eff_sv, (int, float)) and not isinstance(eff_sv, bool) and math.isfinite(float(eff_sv)) and float(eff_sv) >= 0.0:
-                    derived_net = max(0.0, float(raw_price) - 0.8 * float(eff_sv))
-                    if derived_net > 0.0:
-                        raw_price = derived_net
+        if use_net_rune_price and isinstance(raw_price, (int, float)) and not isinstance(raw_price, bool) and math.isfinite(float(raw_price)) and float(raw_price) > 0.0:
+            gross = float(raw_price)
+            raw_net = row.get("net_price_exalt") if row.get("net_price_exalt") is not None else feats.get("net_price_exalt")
+            eff_sv = feats.get("socketed_value_exalt")
+            if isinstance(raw_net, (int, float)) and not isinstance(raw_net, bool) and math.isfinite(float(raw_net)):
+                raw_price = max(float(raw_net), 0.25 * gross)
+            elif isinstance(eff_sv, (int, float)) and not isinstance(eff_sv, bool) and math.isfinite(float(eff_sv)) and float(eff_sv) >= 0.0:
+                raw_price = max(gross - 0.8 * float(eff_sv), 0.25 * gross)
         if row.get("fx_status") != "ok" or raw_price is None or isinstance(raw_price, bool):
             continue
         try:
@@ -119,7 +112,7 @@ def _filter_clean_rows_with_weights(
             continue
         skill, sock, corr = int(feats.get("granted_skill_level") or 0), int(feats.get("socket_count") or 0), bool(feats.get("corrupted", False))
         enc_list = feats.get("enchant_hashes") if isinstance(feats.get("enchant_hashes"), list) else []
-        primary_enc = str(enc_list[0]) if enc_list else "none"
+        primary_enc = canonical_enchant_key(enc_list)
         _, _, vaal_regime = classify_corrupted_rolls(
             corr, feats.get("mod_values") if isinstance(feats.get("mod_values"), dict) else None,
             feats.get("mod_bounds") if isinstance(feats.get("mod_bounds"), dict) else None,
@@ -216,6 +209,10 @@ def train_quantile_model(
     if n_samples < MIN_DUAL_SAMPLES:
         return ModelDiagnostics(sample_count=n_samples, mode="pareto_only", feature_schema={}, artifact_path=None, trained_at=trained_at), None
 
+    variant_hashes, variant_labels = discover_mutually_exclusive_variants(clean_rows)
+    if variant_hashes:
+        clean_rows = attach_variant_to_rows(clean_rows, variant_hashes)
+
     prep = compute_feature_schema_and_weights(clean_rows, polarities)
     X, prices, y = prep["X"], prep["prices"], prep["y"]
     focus_mults = _desired_focus_mults(clean_rows, desired_prefs, focus_training_on_desired)
@@ -267,8 +264,9 @@ def train_quantile_model(
     active_oof_50 = oof_pred_50 if use_gbdt else oof_base_50
     abs_oof_50 = np.abs(y - active_oof_50)
     oof_sigma = weighted_mad_sigma(abs_oof_50, sample_weights)
+    _, _, pool_m_sigma = estimate_pool_shrinkage(hier_lists, y)
     hier_sigma = _fit_hierarchical_sigmas(
-        hier_lists, abs_oof_50, oof_sigma, m=_HIER_SHRINK_M_SIGMA, sample_weights=sample_weights
+        hier_lists, abs_oof_50, oof_sigma, m=pool_m_sigma, sample_weights=sample_weights
     )
     row_sigmas = np.asarray(
         [_lookup_hierarchical(ch, hier_sigma, oof_sigma) for ch in hier_lists],
@@ -315,10 +313,12 @@ def train_quantile_model(
             "cv_coverage": cv_coverage, "cv_skill_score": cv_skill_score, "oof_sigma": oof_sigma,
             "cal_shift_log": cal_shift_log, "cqr_z": cqr_z, "use_gbdt": use_gbdt, "buckets": buckets,
             "negative_mod_warnings": neg_warnings, "top_drivers": top_drivers,
+            "variant_hashes": variant_hashes, "variant_labels": variant_labels, "pool_m_sigma": pool_m_sigma,
         },
     }
     bundle: dict[str, Any] = {
         "search_id": search_id, "use_gbdt": use_gbdt, "model": final_q20, "model_q20": final_q20, "model_q50": final_q50,
+        "variant_hashes": variant_hashes, "variant_labels": variant_labels, "pool_m_sigma": pool_m_sigma,
         "global_q20": global_q20, "global_q50": global_q50,
         "bucket_q20": {bk: hier_q20[bk] for bk in bk_counts if bk in hier_q20},
         "bucket_q50": {bk: hier_q50[bk] for bk in bk_counts if bk in hier_q50},
@@ -356,12 +356,13 @@ def predict_model_details(
         val = float(np.exp(float(bundle["model"].predict(x)[0])))
         return (val, val, global_sigma)
 
-    primary_enc = candidate.enchant_hashes[0] if candidate.enchant_hashes else "none"
+    primary_enc = canonical_enchant_key(candidate.enchant_hashes)
     _, _, vaal_regime = classify_corrupted_rolls(
         candidate.corrupted, candidate.mod_values, candidate.mod_bounds,
         candidate.explicit_stat_hashes, bundle.get("polarity_overrides"),
     )
-    chain = _bucket_hierarchy(candidate.granted_skill_level, candidate.socket_count, candidate.corrupted, primary_enc, vaal_regime=vaal_regime)
+    v_tag = extract_variant_tag(candidate, bundle.get("variant_hashes") or [])
+    chain = _bucket_hierarchy(candidate.granted_skill_level, candidate.socket_count, candidate.corrupted, primary_enc, vaal_regime=vaal_regime, variant_tag=v_tag)
     if "hier_q20" in bundle:
         base20 = _lookup_hierarchical(chain, bundle["hier_q20"], float(bundle["global_q20"]))
         base50 = _lookup_hierarchical(chain, bundle["hier_q50"], float(bundle["global_q50"]))

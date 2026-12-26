@@ -17,6 +17,7 @@ from app.api.fx_sync import apply_listing_rune_prices
 from app.api.suggestions_api import auto_suggestions_min_samples, generate_and_persist_suggestions
 from app.features.corruption import compute_item_group, is_shared_item_group, pool_model_key
 from app.features.query_decoder import decode_search_query
+from app.ml.cold_start import pick_clean_bucket_reference_p20
 from app.schemas import (
     BootstrapRequest, BootstrapResponse, DeleteWatchlistResponse, RefreshIdsRequest,
     RefreshIdsResponse, RetrainResponse, ScoredHit, SimulateRequest, SimulateResponse,
@@ -187,9 +188,9 @@ async def list_watchlists(request: Request) -> list[WatchlistSummary]:
         for wl in summaries:
             if not wl.item_name:
                 continue
-            ref_p50 = max(wl.buckets, key=lambda b: b.sample_count).p50_exalt if wl.buckets else None
+            ref_p20 = pick_clean_bucket_reference_p20(wl.buckets)
             try:
-                wl.market_prior = market.get_item_prior(wl.league, wl.item_name, reference_p50_exalt=ref_p50)
+                wl.market_prior = market.get_item_prior(wl.league, wl.item_name, reference_p50_exalt=ref_p20)
             except Exception:  # noqa: BLE001 - best-effort enrichment
                 logger.debug("Market prior lookup skipped for %s", wl.search_id)
     return summaries

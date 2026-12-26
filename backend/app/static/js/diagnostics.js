@@ -5,8 +5,8 @@ const MAX_LOG_BUFFER = 500;
 const FETCH_LIMIT = 200;
 
 const diag = {
-  initialized: false, health: null, healthError: "", entries: [],
-  seenKeys: new Set(), expandedKeys: new Set(), totalBuffered: 0,
+  initialized: false, health: null, healthError: "", precision: null, precisionError: "",
+  entries: [], seenKeys: new Set(), expandedKeys: new Set(), totalBuffered: 0,
   sseSubscribers: 0, errorCount: 0, filterLevel: "", filterScope: "", loading: false,
 };
 
@@ -117,8 +117,84 @@ function renderLogsTable() {
   });
 }
 
+function fmtPctCell(val) {
+  return typeof val === "number" && Number.isFinite(val) ? `${val.toFixed(1)}%` : "—";
+}
+
+function fmtTtsCell(hours) {
+  if (typeof hours !== "number" || !Number.isFinite(hours)) return "—";
+  if (hours < 1) return `${Math.round(hours * 60)}m`;
+  if (hours < 48) return `${hours.toFixed(1)}h`;
+  return `${(hours / 24).toFixed(1)}d`;
+}
+
+function renderPrecisionScorecard() {
+  const metricsEl = document.getElementById("diag-metrics");
+  if (!metricsEl) return;
+  let box = document.getElementById("diag-precision");
+  if (!box) {
+    box = el("div", "diag-precision");
+    box.id = "diag-precision";
+    metricsEl.insertAdjacentElement("afterend", box);
+  }
+  box.textContent = "";
+  const head = el("div", "diag-precision-head");
+  head.appendChild(el("div", "diag-precision-title", "Closed-Loop Alert Precision (7d)"));
+  const p = diag.precision;
+  if (p) {
+    const evalLabel = `${Number(p.total_evaluated || 0)} evaluated${p.league ? ` · ${p.league}` : ""}`;
+    head.appendChild(el("span", "count-pill mono", evalLabel));
+  }
+  box.appendChild(head);
+
+  if (!p) {
+    const msg = diag.precisionError ? `Precision scorecard unavailable: ${diag.precisionError}` : "Loading precision scorecard...";
+    box.appendChild(el("div", "diag-precision-note", msg));
+    return;
+  }
+
+  const wrap = el("div", "diag-table-wrap");
+  const table = el("table", "diag-table diag-precision-table");
+  const thead = document.createElement("thead");
+  const hrow = document.createElement("tr");
+  ["Tier", "Hits", "Cleared %", "Est. Sold %", "Fast ≤6h %", "Unsold >24h", "Med TTS"].forEach((col, i) => {
+    hrow.appendChild(el("th", i === 0 ? "" : "num", col));
+  });
+  thead.appendChild(hrow);
+  table.appendChild(thead);
+
+  const tbody = document.createElement("tbody");
+  const addRow = (rowData, label, cls) => {
+    const tr = el("tr", cls || "");
+    tr.appendChild(el("td", "mono", label));
+    tr.appendChild(el("td", "num mono", String(Number(rowData.total || 0))));
+    tr.appendChild(el("td", "num mono", fmtPctCell(rowData.gone_pct)));
+    tr.appendChild(el("td", "num mono", fmtPctCell(rowData.estimated_sold_pct)));
+    tr.appendChild(el("td", "num mono", fmtPctCell(rowData.fast_clear_6h_pct)));
+    const unsoldCount = Number(rowData.unsold_24h_count || 0);
+    const unsoldTxt = rowData.unsold_24h_pct == null ? String(unsoldCount) : `${unsoldCount} (${rowData.unsold_24h_pct.toFixed(1)}%)`;
+    tr.appendChild(el("td", "num mono", unsoldTxt));
+    tr.appendChild(el("td", "num mono", fmtTtsCell(rowData.median_tts_hours)));
+    tbody.appendChild(tr);
+  };
+
+  const tiers = Array.isArray(p.tiers) ? p.tiers : [];
+  tiers.forEach((row) => addRow(row, `T${row.tier}`, `diag-precision-t${row.tier}`));
+  const summary = p.alerted_summary || {};
+  addRow(summary, "T1–T3 Alerted", "diag-precision-summary-row");
+  table.appendChild(tbody);
+  wrap.appendChild(table);
+  box.appendChild(wrap);
+
+  if (p.note) {
+    const lowSample = Number(summary.total || 0) < 20;
+    box.appendChild(el("div", `diag-precision-note${lowSample ? " tone-warn" : ""}`, String(p.note)));
+  }
+}
+
 function renderAll() {
   renderMetrics();
+  renderPrecisionScorecard();
   renderLogsTable();
   updateErrorBadge();
 }
@@ -134,9 +210,10 @@ export async function loadDiagnostics() {
   params.set("limit", String(FETCH_LIMIT));
 
   try {
-    const [healthRes, logsRes] = await Promise.allSettled([
+    const [healthRes, logsRes, precRes] = await Promise.allSettled([
       apiJson("/api/health"),
       apiJson("/api/logs?" + params.toString()),
+      apiJson("/api/diagnostics/precision?days=7"),
     ]);
     if (healthRes.status === "fulfilled") {
       diag.health = healthRes.value;
@@ -144,6 +221,13 @@ export async function loadDiagnostics() {
     } else {
       diag.health = null;
       diag.healthError = healthRes.reason ? healthRes.reason.message : "Health check failed";
+    }
+    if (precRes.status === "fulfilled") {
+      diag.precision = precRes.value;
+      diag.precisionError = "";
+    } else {
+      diag.precision = null;
+      diag.precisionError = precRes.reason ? precRes.reason.message : "Request failed";
     }
     if (logsRes.status === "fulfilled" && logsRes.value) {
       const data = logsRes.value;

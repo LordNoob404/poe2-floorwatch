@@ -19,6 +19,7 @@
           <span class="status-dot"></span>
           <span id="conn-label">Connecting</span>
         </span>
+        <button id="btn-open-guide" type="button" class="btn btn-secondary btn-sm" title="Plain-English guide to floors, tiers, scores, and shortcuts">? Guide</button>
       </div>
 
       <div class="topbar-controls">
@@ -28,26 +29,11 @@
             <span id="fx-league" class="fx-value">—</span>
           </div>
           <div class="fx-divider"></div>
-          <div class="fx-item">
-            <span class="meta-label">Divine</span>
-            <span id="fx-divine" class="fx-value mono">—</span>
-          </div>
-          <div class="fx-item">
-            <span class="meta-label">Chaos</span>
-            <span id="fx-chaos" class="fx-value mono">—</span>
-          </div>
-          <div class="fx-item">
-            <span class="meta-label">Exalt</span>
-            <span id="fx-exalt" class="fx-value mono">1.0 ex</span>
-          </div>
-          <div class="fx-item">
-            <span class="meta-label">Regal</span>
-            <span id="fx-regal" class="fx-value mono">—</span>
-          </div>
-          <div class="fx-item">
-            <span class="meta-label">Alch</span>
-            <span id="fx-alch" class="fx-value mono">—</span>
-          </div>
+          <div class="fx-item"><span class="meta-label">Divine</span><span id="fx-divine" class="fx-value mono">—</span></div>
+          <div class="fx-item"><span class="meta-label">Chaos</span><span id="fx-chaos" class="fx-value mono">—</span></div>
+          <div class="fx-item"><span class="meta-label">Exalt</span><span id="fx-exalt" class="fx-value mono">1.0 ex</span></div>
+          <div class="fx-item"><span class="meta-label">Regal</span><span id="fx-regal" class="fx-value mono">—</span></div>
+          <div class="fx-item"><span class="meta-label">Alch</span><span id="fx-alch" class="fx-value mono">—</span></div>
           <div class="fx-all-wrap">
             <button id="btn-fx-all" type="button" class="btn btn-secondary btn-sm" aria-expanded="false" aria-controls="fx-all-panel">All FX</button>
             <div id="fx-all-panel" class="fx-all-panel" role="region" aria-label="All cached FX rates" hidden>
@@ -55,9 +41,7 @@
                 <span class="fx-all-title">All Cached FX</span>
                 <span class="fx-all-sub">in Exalts</span>
               </div>
-              <div id="fx-all-list" class="fx-all-list">
-                <span class="fx-all-sub">No FX rates loaded.</span>
-              </div>
+              <div id="fx-all-list" class="fx-all-list"><span class="fx-all-sub">No FX rates loaded.</span></div>
             </div>
           </div>
           <span id="fx-provider" class="badge badge-neutral">no provider</span>
@@ -67,14 +51,12 @@
 
         <section class="bar-group audio-bar" aria-label="Audio tester">
           <span class="meta-label audio-label">Audio</span>
-          <button id="btn-test-t1" type="button" class="btn btn-tier-1 btn-sm">Test T1</button>
-          <button id="btn-test-t2" type="button" class="btn btn-tier-2 btn-sm">Test T2</button>
-          <button id="btn-test-t3" type="button" class="btn btn-tier-3 btn-sm">Test T3</button>
-          <button id="btn-mute" type="button" class="btn btn-secondary btn-sm" aria-pressed="false">
-            Mute
-          </button>
+          <button id="btn-test-t1" type="button" class="btn btn-tier-1 btn-sm">T1</button>
+          <button id="btn-test-t2" type="button" class="btn btn-tier-2 btn-sm">T2</button>
+          <button id="btn-test-t3" type="button" class="btn btn-tier-3 btn-sm">T3</button>
+          <button id="btn-mute" type="button" class="btn btn-secondary btn-sm" aria-pressed="false">Mute</button>
           <span class="fx-divider" aria-hidden="true"></span>
-          <label class="browser-alert-toggle" title="Play a local Web Audio chime and/or show a desktop notification on live Tier 1-3 alerts">
+          <label class="browser-alert-toggle" title="Play a local Web Audio chime and/or desktop notification on live Tier 1-3 alerts">
             <input id="chk-browser-alerts" type="checkbox" />
             <span>Browser Alerts</span>
           </label>
@@ -96,110 +78,188 @@
       </nav>
 
       <div id="view-monitor" class="view-panel" role="tabpanel" aria-labelledby="tab-monitor">
-      <section class="panel" aria-labelledby="feed-heading">
-        <div class="panel-header">
-          <div class="panel-title-group">
-            <h2 id="feed-heading" class="panel-title">Live Anomaly Feed</h2>
-            <span id="feed-count" class="count-pill mono">0 hits</span>
-          </div>
+        <div id="monitor-layout" class="monitor-layout">
+          <aside id="monitor-sidebar" class="filter-sidebar" aria-label="Feed filters">
+            <div class="sidebar-head">
+              <h2 class="sidebar-title">Filters</h2>
+              <button id="btn-reset-filters" type="button" class="btn btn-secondary btn-sm">Reset</button>
+            </div>
 
-          <div class="filter-controls">
-            <label id="filter-league-wrap" class="filter-field" for="filter-league" hidden>
-              <span class="meta-label">League</span>
-              <select id="filter-league" class="select-input hidden" title="Filter feed by league" hidden>
-                <option value="">All leagues</option>
-              </select>
-            </label>
+            <div class="sidebar-section">
+              <span class="sidebar-section-label">Search &amp; Item</span>
+              <input id="filter-search-text" type="search" class="sidebar-input" placeholder="Search item, base, seller... (/)" autocomplete="off" />
+              <label id="filter-league-wrap" class="input-label" for="filter-league" hidden><span>League</span><select id="filter-league" class="sidebar-input hidden" title="Filter feed by league" hidden><option value="">All leagues</option></select></label>
+              <label class="input-label" for="filter-watchlist"><span>Item / Watchlist</span><select id="filter-watchlist" class="sidebar-input"><option value="">All items</option></select></label>
+            </div>
 
-            <label class="filter-field" for="filter-watchlist">
-              <span class="meta-label">Item / Search</span>
-              <select id="filter-watchlist" class="select-input">
-                <option value="">All items</option>
-              </select>
-            </label>
-
-            <div class="filter-field">
-              <span class="meta-label">Min Tier</span>
+            <div class="sidebar-section">
+              <span class="sidebar-section-label">Deal Tier &amp; Mode</span>
               <div id="filter-tier-group" class="segmented" role="group" aria-label="Minimum tier filter">
                 <button type="button" class="seg-btn active" data-min-tier="0">0+</button>
                 <button type="button" class="seg-btn" data-min-tier="1">1+</button>
                 <button type="button" class="seg-btn" data-min-tier="2">2+</button>
                 <button type="button" class="seg-btn" data-min-tier="3">3</button>
               </div>
+              <div class="sidebar-toggle-row">
+                <label class="checkbox-label" title="Hide listings priced at or above the estimated floor"><input id="chk-deals-only" type="checkbox" /><span>Deals only (discount &gt; 0%)</span></label>
+                <label class="checkbox-label" title="Show hits with approximate matches, new high rolls, Book Only mode, or large floor gaps"><input id="chk-flagged-only" type="checkbox" /><span>Flagged / extreme only</span></label>
+              </div>
             </div>
+
+            <div class="sidebar-section">
+              <span class="sidebar-section-label">Item Properties</span>
+              <div class="sidebar-grid-2">
+                <label class="input-label" for="filter-corruption"><span>Corruption</span><select id="filter-corruption" class="sidebar-input"><option value="any">Any</option><option value="clean">Clean</option><option value="corrupted">Corrupted</option><option value="unid">Unidentified</option></select></label>
+                <label class="input-label" for="filter-sockets"><span>Min Sockets</span><select id="filter-sockets" class="sidebar-input"><option value="0">Any</option><option value="1">1+</option><option value="2">2+</option><option value="3">3+</option></select></label>
+              </div>
+              <div class="sidebar-grid-2">
+                <label class="input-label" for="filter-price-min"><span>Min Price (ex)</span><input id="filter-price-min" type="number" min="0" step="1" class="sidebar-input mono" placeholder="0" /></label>
+                <label class="input-label" for="filter-price-max"><span>Max Price (ex)</span><input id="filter-price-max" type="number" min="0" step="1" class="sidebar-input mono" placeholder="Any" /></label>
+              </div>
+            </div>
+
+            <div class="sidebar-section">
+              <span class="sidebar-section-label">Quality &amp; Freshness</span>
+              <div class="sidebar-grid-2">
+                <label class="input-label" for="filter-min-score"><span>Min Deal Score</span><input id="filter-min-score" type="number" min="0" max="100" step="5" class="sidebar-input mono" placeholder="0" /></label>
+                <label class="input-label" for="filter-min-fit"><span>Min Fit Score</span><input id="filter-min-fit" type="number" min="0" max="100" step="5" class="sidebar-input mono" placeholder="0" /></label>
+              </div>
+              <div class="sidebar-grid-2">
+                <label class="input-label" for="filter-max-roll"><span>Max Roll Top %</span><input id="filter-max-roll" type="number" min="0" max="100" step="1" class="sidebar-input mono" placeholder="100" /></label>
+                <label class="input-label" for="filter-max-age"><span>Max Age</span><select id="filter-max-age" class="sidebar-input"><option value="">Any</option><option value="0.25">15 min</option><option value="1">1 hour</option><option value="6">6 hours</option><option value="24">24 hours</option><option value="72">3 days</option></select></label>
+              </div>
+            </div>
+
+            <div class="sidebar-section">
+              <span class="sidebar-section-label">Min Mod Value</span>
+              <label class="input-label" for="filter-mod-select"><span>Stat</span><select id="filter-mod-select" class="sidebar-input"><option value="">Any stat</option></select></label>
+              <label class="input-label" for="filter-mod-min"><span>At least (&gt;=)</span><input id="filter-mod-min" type="number" step="1" class="sidebar-input mono" placeholder="e.g. 13" /></label>
+            </div>
+          </aside>
+
+          <div class="monitor-main">
+            <section class="panel" aria-labelledby="feed-heading">
+              <div class="panel-header">
+                <div class="panel-title-group">
+                  <button id="btn-toggle-sidebar" type="button" class="btn btn-secondary btn-sm btn-active" aria-expanded="true" aria-controls="monitor-sidebar">Filters</button>
+                  <h2 id="feed-heading" class="panel-title">Live Anomaly Feed</h2>
+                  <span id="feed-count" class="count-pill mono">0 hits</span>
+                </div>
+
+                <div class="feed-toolbar-right">
+                  <label class="limit-wrap" for="filter-limit" title="Number of recent listings to load (20–500)">
+                    <span>Show</span>
+                    <select id="filter-limit" class="select-input limit-select mono">
+                      <option value="20">20</option>
+                      <option value="50">50</option>
+                      <option value="100" selected>100</option>
+                      <option value="250">250</option>
+                      <option value="500">500</option>
+                    </select>
+                  </label>
+                  <button id="btn-density" type="button" class="btn btn-secondary btn-sm" aria-pressed="false" title="Toggle compact row spacing">Compact</button>
+                  <button id="btn-pause-feed" type="button" class="btn btn-secondary btn-sm" aria-pressed="false" title="Pause live updates while inspecting rows">Pause</button>
+                  <button id="paused-pill" type="button" class="pause-pill mono" hidden>0 new — apply</button>
+                </div>
+              </div>
+
+              <div id="active-filter-chips" class="active-chips" hidden></div>
+
+              <div class="table-wrap">
+                <table id="feed-table" class="feed-table">
+                  <thead>
+                    <tr>
+                      <th class="sortable" data-sort="received_at">Time / Age<span class="sort-ind">▼</span></th>
+                      <th class="sortable" data-sort="item_name">Item &amp; Base<span class="sort-ind"></span></th>
+                      <th class="num sortable" data-sort="listed_exalt">Listed<span class="sort-ind"></span></th>
+                      <th class="num sortable" data-sort="pareto_floor_exalt">Similar Floor<span class="info-tip info-tip-down" tabindex="0" role="note" title="Order-book dominance floor (Pareto): cheapest active listing in the same bucket with equal or better rolls." data-tip="Order-book dominance floor (Pareto): cheapest active listing in the same bucket with equal or better rolls.">?</span><span class="sort-ind"></span></th>
+                      <th class="num sortable" data-sort="model_floor_exalt">ML Floor<span class="info-tip info-tip-down" tabindex="0" role="note" title="Quantile regression P20 floor: ML-estimated 20th-percentile clearing price for this roll profile." data-tip="Quantile regression P20 floor: ML-estimated 20th-percentile clearing price for this roll profile.">?</span><span class="sort-ind"></span></th>
+                      <th class="num sortable" data-sort="effective_floor_exalt">Est. Floor<span class="info-tip info-tip-down info-tip-end" tabindex="0" role="note" title="Conservative min consensus floor: lower of Similar Floor and ML Floor in Full mode." data-tip="Conservative min consensus floor: lower of Similar Floor and ML Floor in Full mode.">?</span><span class="sort-ind"></span></th>
+                      <th class="num sortable" data-sort="discount_pct">Discount<span class="sort-ind"></span></th>
+                      <th class="num sortable" data-sort="abs_savings_exalt">Savings<span class="sort-ind"></span></th>
+                      <th class="num sortable" data-sort="roll_top_pct">Roll Top %<span class="sort-ind"></span></th>
+                      <th class="sortable" data-sort="mode">Mode<span class="sort-ind"></span></th>
+                      <th class="sortable" data-sort="tier">Tier<span class="sort-ind"></span></th>
+                    </tr>
+                  </thead>
+                  <tbody id="feed-tbody">
+                    <tr class="empty-row"><td colspan="11">Waiting for live trade hits...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="panel" aria-labelledby="watchlists-heading">
+              <div class="panel-header">
+                <div class="panel-title-group">
+                  <h2 id="watchlists-heading" class="panel-title">Watchlists &amp; Model Health</h2>
+                  <span id="watchlist-count" class="count-pill mono">0 watchlists</span>
+                </div>
+                <div class="wl-header-actions">
+                  <button id="btn-refresh-market" type="button" class="btn btn-secondary btn-sm">Refresh Market</button>
+                  <button id="btn-open-picker" type="button" class="btn btn-secondary btn-sm">Item Picker</button>
+                  <button id="btn-open-import" type="button" class="btn btn-secondary btn-sm">Import JSON / CSV</button>
+                  <button id="btn-reload-watchlists" type="button" class="btn btn-secondary btn-sm">Reload</button>
+                </div>
+              </div>
+              <div id="watchlists-grid" class="watchlists-grid">
+                <div class="empty-state">No watchlists bootstrapped yet. Open a PoE2 trade search with the extension to begin.</div>
+              </div>
+            </section>
           </div>
         </div>
-
-        <div class="table-wrap">
-          <table class="feed-table">
-            <thead>
-              <tr>
-                <th>Time / Listed</th>
-                <th>Item &amp; Base</th>
-                <th class="num">Listed</th>
-                <th class="num">Pareto Floor<span class="info-tip info-tip-down" tabindex="0" role="note" aria-label="About Pareto Floor" title="Order-book dominance floor: cheapest active listing in the same bucket with equal or better mod rolls." data-tip="Order-book dominance floor: cheapest active listing in the same bucket with equal or better mod rolls.">?</span></th>
-                <th class="num">Model Floor<span class="info-tip info-tip-down" tabindex="0" role="note" aria-label="About Model Floor" title="Quantile regression P20 floor: ML-estimated 20th-percentile price for this item's roll profile." data-tip="Quantile regression P20 floor: ML-estimated 20th-percentile price for this item's roll profile.">?</span></th>
-                <th class="num">Effective Floor<span class="info-tip info-tip-down info-tip-end" tabindex="0" role="note" aria-label="About Effective Floor" title="Conservative min consensus: uses the lower of Pareto Floor and Model Floor in dual mode so alerts require agreement with both." data-tip="Conservative min consensus: uses the lower of Pareto Floor and Model Floor in dual mode so alerts require agreement with both.">?</span></th>
-                <th class="num">Discount</th>
-                <th class="num">Savings</th>
-                <th class="num">Roll Top %</th>
-                <th>Mode</th>
-                <th>Tier</th>
-              </tr>
-            </thead>
-            <tbody id="feed-tbody">
-              <tr class="empty-row">
-                <td colspan="11">Waiting for live trade hits...</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="panel" aria-labelledby="watchlists-heading">
-        <div class="panel-header">
-          <div class="panel-title-group">
-            <h2 id="watchlists-heading" class="panel-title">Watchlists &amp; Model Health</h2>
-            <span id="watchlist-count" class="count-pill mono">0 watchlists</span>
-          </div>
-          <div class="wl-header-actions">
-            <button id="btn-refresh-market" type="button" class="btn btn-secondary btn-sm">Refresh Market</button>
-            <button id="btn-open-picker" type="button" class="btn btn-secondary btn-sm">Item Picker</button>
-            <button id="btn-open-import" type="button" class="btn btn-secondary btn-sm">Import JSON / CSV</button>
-            <button id="btn-reload-watchlists" type="button" class="btn btn-secondary btn-sm">Reload</button>
-          </div>
-        </div>
-
-        <div id="watchlists-grid" class="watchlists-grid">
-          <div class="empty-state">No watchlists bootstrapped yet. Open a PoE2 trade search with the extension to begin.</div>
-        </div>
-      </section>
       </div>
 
       <div id="view-suggestions" class="view-panel" role="tabpanel" aria-labelledby="tab-suggestions" hidden>
-        <section class="panel" aria-labelledby="sug-heading">
-          <div class="panel-header">
-            <div class="panel-title-group">
-              <h2 id="sug-heading" class="panel-title">Auto-Suggestions</h2>
-              <span id="suggestions-count" class="count-pill mono">0 suggestions</span>
+        <div class="suggestions-stack">
+          <section id="stat-curve-panel" class="panel" aria-labelledby="curve-heading">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <h2 id="curve-heading" class="panel-title">Stat Price &amp; Corruption Curve</h2>
+                <span class="brand-subtitle">See how much each +1 stat point or Vaal over-roll adds to the floor</span>
+              </div>
+              <button id="btn-curve-scale" type="button" class="btn btn-secondary btn-sm">Scale: Log</button>
             </div>
-            <div class="sug-toolbar">
-              <label class="filter-field" for="sug-filter-status">
-                <span class="meta-label">Status</span>
-                <select id="sug-filter-status" class="select-input">
-                  <option value="pending" selected>Pending</option>
-                  <option value="applied">Applied</option>
-                  <option value="dismissed">Dismissed</option>
-                  <option value="">All</option>
-                </select>
-              </label>
-              <button id="btn-sug-refresh" type="button" class="btn btn-secondary btn-sm">Refresh</button>
+            <div class="curve-controls">
+              <label class="filter-field" for="curve-item-select"><span class="meta-label">Item</span><select id="curve-item-select" class="select-input"><option value="">Loading...</option></select></label>
+              <label class="filter-field curve-stat-field" for="curve-stat-select"><span class="meta-label">Stat / Mod</span><select id="curve-stat-select" class="select-input"><option value="">Loading...</option></select></label>
+              <label class="filter-field" for="curve-corr-select"><span class="meta-label">Corruption</span><select id="curve-corr-select" class="select-input"><option value="all">All</option><option value="clean">Clean only</option><option value="corrupted">Corrupted only</option></select></label>
+              <label class="filter-field" for="curve-sock-select"><span class="meta-label">Sockets</span><select id="curve-sock-select" class="select-input"><option value="">Any</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
             </div>
-          </div>
-          <div id="suggestions-grid" class="suggestions-grid">
-            <div class="empty-state">Open Suggestions to review auto-tuned watchlist configs.</div>
-          </div>
-        </section>
+            <div id="curve-summary" class="curve-summary"></div>
+            <div class="curve-legend">
+              <span><i class="curve-leg-dot" style="background:#34d399"></i>Floor (P20)</span>
+              <span><i class="curve-leg-dot" style="background:#38bdf8"></i>Typical (P50)</span>
+              <span><i class="curve-leg-dot" style="background:#f59e0b"></i>ML Floor</span>
+              <span><i class="curve-leg-dot" style="background:#fb7185"></i>Vaal Over-Roll</span>
+            </div>
+            <div id="curve-svg-wrap" class="curve-svg-wrap"></div>
+            <div id="curve-hover-bar" class="curve-hover-bar mono">Hover any point on the chart to inspect roll floor and marginal +1 cost.</div>
+            <div class="curve-steps-wrap">
+              <table class="sug-diff-table">
+                <thead><tr><th>Roll Step</th><th class="num">Floor Jump</th><th class="num">Cost / +1</th><th class="num">Multiplier</th><th class="num">Listings</th><th class="num">Action</th></tr></thead>
+                <tbody id="curve-steps-tbody"><tr class="empty-row"><td colspan="6">Loading stat curve...</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="panel" aria-labelledby="sug-heading">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <h2 id="sug-heading" class="panel-title">Auto-Suggestions</h2>
+                <span id="suggestions-count" class="count-pill mono">0 suggestions</span>
+              </div>
+              <div class="sug-toolbar">
+                <label class="filter-field" for="sug-filter-status"><span class="meta-label">Status</span><select id="sug-filter-status" class="select-input"><option value="pending" selected>Pending</option><option value="applied">Applied</option><option value="dismissed">Dismissed</option><option value="">All</option></select></label>
+                <button id="btn-sug-generate" type="button" class="btn btn-primary btn-sm">Generate Suggestions</button>
+                <button id="btn-sug-refresh" type="button" class="btn btn-secondary btn-sm">Refresh</button>
+              </div>
+            </div>
+            <div id="suggestions-grid" class="suggestions-grid">
+              <div class="empty-state">Click "Generate Suggestions" to review auto-tuned thresholds for watchlists with 200+ listings.</div>
+            </div>
+          </section>
+        </div>
       </div>
 
       <div id="view-diagnostics" class="view-panel" role="tabpanel" aria-labelledby="tab-diagnostics" hidden>
@@ -210,27 +270,8 @@
               <span id="diag-log-count" class="count-pill mono">0 logs</span>
             </div>
             <div class="diag-toolbar">
-              <label class="filter-field" for="diag-filter-level">
-                <span class="meta-label">Level</span>
-                <select id="diag-filter-level" class="select-input">
-                  <option value="">All</option>
-                  <option value="info">Info</option>
-                  <option value="warn">Warn</option>
-                  <option value="error">Error</option>
-                </select>
-              </label>
-              <label class="filter-field" for="diag-filter-scope">
-                <span class="meta-label">Scope</span>
-                <select id="diag-filter-scope" class="select-input">
-                  <option value="">All</option>
-                  <option value="live_tap">live_tap</option>
-                  <option value="bootstrap">bootstrap</option>
-                  <option value="sold">sold</option>
-                  <option value="search_api">search_api</option>
-                  <option value="backend">backend</option>
-                  <option value="general">general</option>
-                </select>
-              </label>
+              <label class="filter-field" for="diag-filter-level"><span class="meta-label">Level</span><select id="diag-filter-level" class="select-input"><option value="">All</option><option value="info">Info</option><option value="warn">Warn</option><option value="error">Error</option></select></label>
+              <label class="filter-field" for="diag-filter-scope"><span class="meta-label">Scope</span><select id="diag-filter-scope" class="select-input"><option value="">All</option><option value="live_tap">live_tap</option><option value="bootstrap">bootstrap</option><option value="sold">sold</option><option value="search_api">search_api</option><option value="backend">backend</option><option value="general">general</option></select></label>
               <div class="diag-actions">
                 <button id="btn-diag-refresh" type="button" class="btn btn-secondary btn-sm">Refresh</button>
                 <button id="btn-diag-clear" type="button" class="btn btn-danger btn-sm">Clear Logs</button>
@@ -241,12 +282,8 @@
           <div id="diag-metrics" class="diag-metrics" aria-live="polite"></div>
           <div class="diag-table-wrap">
             <table class="diag-table">
-              <thead>
-                <tr><th>Time</th><th>Level</th><th>Scope</th><th>Search</th><th>Message</th></tr>
-              </thead>
-              <tbody id="diag-tbody">
-                <tr class="empty-row"><td colspan="5">Open Diagnostics to load health and logs.</td></tr>
-              </tbody>
+              <thead><tr><th>Time</th><th>Level</th><th>Scope</th><th>Search</th><th>Message</th></tr></thead>
+              <tbody id="diag-tbody"><tr class="empty-row"><td colspan="5">Open Diagnostics to load health and logs.</td></tr></tbody>
             </table>
           </div>
         </section>
@@ -304,7 +341,7 @@
               <div><strong>raw_fetch</strong>: PoE2 trade2 fetch JSON (<code>{"result":[...]}</code> or raw objects with <code>id</code>, <code>listing</code>, <code>item</code>).</div>
               <div><strong>normalized</strong> (JSON array / NDJSON): required <code>item_name</code>, <code>price_amount</code>, <code>price_currency</code>; optional <code>listing_id</code>, <code>base_type</code>, <code>corrupted</code>, <code>socket_count</code>, <code>quality</code>, <code>ilvl</code>, <code>granted_skill_level</code>, <code>indexed_at</code>, <code>account_name</code>, <code>mods</code>.</div>
               <div><strong>csv</strong> columns: <code>item_name,base_type,price_amount,price_currency,corrupted,socket_count,quality,ilvl,granted_skill_level,indexed_at,account_name,listing_id</code>.</div>
-              <div class="import-help-note">When <code>listing_id</code> is omitted on <code>normalized</code> or <code>csv</code> rows, it is auto-synthesized deterministically (<code>imp_&lt;sha256&gt;</code>) for duplicate protection.</div>
+              <div class="import-help-note">When <code>listing_id</code> is omitted, it is auto-synthesized (<code>imp_&lt;sha256&gt;</code>) for duplicate protection.</div>
             </div>
           </details>
           <div id="import-status" class="import-status" role="status" aria-live="polite" hidden></div>
@@ -338,6 +375,7 @@
     </div>
   </div>
 
+  <div id="guide-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="guide-modal-title" hidden></div>
   <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
 
   <script type="module" src="/static/js/main.js"></script>

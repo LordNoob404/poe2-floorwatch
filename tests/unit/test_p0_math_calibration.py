@@ -91,19 +91,24 @@ def test_hierarchy_constants_and_split_shrinkage() -> None:
     assert _HIER_SHRINK_M_Q20 == 8.0
     assert _HIER_SHRINK_M_SIGMA == 10.0
 
-    # Global base has 20 rows around log-price 1.0; small child bucket has 4 rows around 2.0.
+    # Global base has 20 rows around log-price 1.0; small child bucket has 4 rows at 2.0 (z=4.0 cliff).
     hier_lists = [["p", "__global__"] for _ in range(20)] + [["c", "p", "__global__"] for _ in range(4)]
     y = np.asarray([1.0] * 20 + [2.0] * 4, dtype=np.float64)
 
     g20, g50, h20, h50 = _fit_hierarchical_baselines(hier_lists, y)
     assert g20 == pytest.approx(1.0)
     assert g50 == pytest.approx(1.0)
-    # Child weight: w20 = 4/12 = 1/3, w50 = 4/9 > 1/3 -> q20 shrinks harder toward parent!
-    assert h20["c"] == pytest.approx((4.0 / 12.0) * 2.0 + (8.0 / 12.0) * h20["p"], abs=1e-6)
-    assert h50["c"] == pytest.approx((4.0 / 9.0) * 2.0 + (5.0 / 9.0) * h50["p"], abs=1e-6)
-    assert h20["c"] < h50["c"]
+    # Phase 2 thin-bucket cliff attenuation (n_eff >= 3, z > 2) preserves the 4-sigma structural cliff.
+    assert h20["c"] > 1.8
+    assert h50["c"] > 1.8
 
-    # Explicit m overrides both defaults; explicit m_q20/m_q50 override m.
+    # Non-cliff tiny child (n=2, z < 2): data-driven EB still shrinks q20 harder than q50.
+    hier_small = [["p", "__global__"] for _ in range(20)] + [["c", "p", "__global__"] for _ in range(2)]
+    y_small = np.asarray([1.0] * 20 + [1.3] * 2, dtype=np.float64)
+    _, _, hs20, hs50 = _fit_hierarchical_baselines(hier_small, y_small)
+    assert 1.0 < hs20["c"] < hs50["c"] < 1.3
+
+    # Explicit m overrides both defaults and disables cliff attenuation; explicit m_q20/m_q50 override m.
     _, _, hm20, hm50 = _fit_hierarchical_baselines(hier_lists, y, m=4.0)
     assert hm20["c"] == pytest.approx(0.5 * 2.0 + 0.5 * hm20["p"], abs=1e-6)
     assert hm50["c"] == pytest.approx(0.5 * 2.0 + 0.5 * hm50["p"], abs=1e-6)

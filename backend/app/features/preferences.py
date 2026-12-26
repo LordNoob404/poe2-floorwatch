@@ -108,6 +108,18 @@ def _meets_min(val: float, min_value: float, polarity: str) -> bool:
     return (val <= min_value) if polarity == "lower" else (val >= min_value)
 
 
+def _is_over_roll(
+    corrupted: bool,
+    val: float | None,
+    bounds: tuple[float, float] | None,
+    polarity: str,
+) -> bool:
+    if not corrupted or val is None or bounds is None:
+        return False
+    lo, hi = bounds
+    return (val < lo - 1e-9) if polarity == "lower" else (val > hi + 1e-9)
+
+
 def _score_value(val: float, lo: float, hi: float, polarity: str, min_value: float | None) -> float:
     span = hi - lo
     if span <= 1e-9:
@@ -116,6 +128,28 @@ def _score_value(val: float, lo: float, hi: float, polarity: str, min_value: flo
         return 1.0
     raw = (hi - val) / span if polarity == "lower" else (val - lo) / span
     return max(0.0, min(1.0, raw))
+
+
+def _score_value_over_roll(
+    val: float,
+    lo: float,
+    hi: float,
+    polarity: str,
+    min_value: float | None,
+    corrupted: bool,
+) -> float:
+    """Map normal range [lo, hi] to [0, 0.75] and Vaal over-rolls to (0.75, 1.0]."""
+    is_over = _is_over_roll(corrupted, val, (lo, hi), polarity)
+    if not is_over:
+        return 0.75 * _score_value(val, lo, hi, polarity, min_value)
+    vlo, vhi = effective_vaal_bounds(lo, hi, val)
+    if polarity == "lower":
+        over_span = max(lo - vlo, 1e-9)
+        over_frac = max(0.0, min(1.0, (lo - val) / over_span))
+    else:
+        over_span = max(vhi - hi, 1e-9)
+        over_frac = max(0.0, min(1.0, (val - hi) / over_span))
+    return 0.75 + 0.25 * over_frac
 
 
 def compute_player_fit(
@@ -175,16 +209,27 @@ def compute_player_fit(
             if val is None or not _meets_min(val, float(pref.min_value), pol):
                 all_req_met = False
 
+        wants_over = bool(pref.prefer_over_roll or pref.require_over_roll)
+        base_exact = exact_bounds.get(t)
+        if pref.require_over_roll:
+            has_req_min = True
+            if not _is_over_roll(extracted.corrupted, val, base_exact, pol):
+                all_req_met = False
+
         if val is None:
             score_01 = 0.0
         else:
-            bounds = exact_bounds.get(t) or emp_bounds.get(t)
+            bounds = base_exact or emp_bounds.get(t)
             min_v = float(pref.min_value) if pref.min_value is not None else None
             if bounds is None:
                 score_01 = 1.0 if (min_v is None or _meets_min(val, min_v, pol)) else 0.0
+            elif wants_over and base_exact is not None:
+                score_01 = _score_value_over_roll(
+                    val, base_exact[0], base_exact[1], pol, min_v, bool(extracted.corrupted)
+                )
             else:
-                if has_vaal_oob and exact_bounds.get(t) is not None:
-                    bounds = effective_vaal_bounds(bounds[0], bounds[1], val)
+                if has_vaal_oob and base_exact is not None:
+                    bounds = effective_vaal_bounds(base_exact[0], base_exact[1], val)
                 score_01 = _score_value(val, bounds[0], bounds[1], pol, min_v)
 
         weighted_sum += w * score_01

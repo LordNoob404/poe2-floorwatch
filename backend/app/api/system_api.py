@@ -167,6 +167,25 @@ async def export_logs_bundle(
     )
 
 
+@router.get("/diagnostics/precision")
+async def get_precision_scorecard(
+    request: Request,
+    days: int = Query(default=7, ge=1, le=90),
+    league: str | None = Query(default=None),
+) -> dict[str, Any]:
+    repo = request.app.state.repo
+    if hasattr(repo, "get_alert_precision_scorecard"):
+        return repo.get_alert_precision_scorecard(window_days=days, league=league or None)
+    return {
+        "window_days": days,
+        "league": league or None,
+        "total_evaluated": 0,
+        "tiers": [],
+        "alerted_summary": {},
+        "note": "Precision scorecard unavailable.",
+    }
+
+
 @router.delete("/logs")
 async def delete_logs(request: Request) -> dict[str, int]:
     return {"deleted": _get_log_bus(request).clear()}

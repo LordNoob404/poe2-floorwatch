@@ -175,6 +175,59 @@
 
 .log-search-cell { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
 
+/* Closed-Loop Alert Precision Scorecard */
+.diag-precision {
+  padding: 12px 18px 14px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(11, 14, 20, 0.22);
+}
+
+.diag-precision-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.diag-precision-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: 0.02em;
+}
+
+.diag-precision-table {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-card);
+}
+
+.diag-precision-table th.num,
+.diag-precision-table td.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.diag-precision-table tr.diag-precision-summary-row td {
+  background: var(--accent-soft);
+  border-top: 1px solid rgba(217, 165, 74, 0.35);
+  border-bottom: 0;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.diag-precision-note {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-dim);
+  line-height: 1.4;
+}
+
+.diag-precision-note.tone-warn {
+  color: #fcd34d;
+}
+
 @media (max-width: 720px) {
   .diag-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

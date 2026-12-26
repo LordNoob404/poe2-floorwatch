@@ -17,16 +17,52 @@
     const l = getLogger();
     if (l && typeof l[level] === "function") l[level]("stream_tap", msg, meta, searchId);
   };
+  const RATE_LIMIT_HEADERS = ["X-Rate-Limit-Ip-State", "X-Rate-Limit-Account-State", "Retry-After"];
+
+  function generateBatchId(nowMs, randFn) {
+    const ts = (typeof nowMs === "number" && Number.isFinite(nowMs) ? Math.floor(nowMs) : Date.now()).toString(36);
+    const r = typeof randFn === "function" ? randFn() : Math.random();
+    const rand4 = Math.floor(Math.max(0, Math.min(0.999999, Number(r) || 0)) * 1679616).toString(36).padStart(4, "0").slice(-4);
+    return `b_${ts}_${rand4}`;
+  }
+
+  function readHeaderValue(headers, targetName) {
+    if (!headers) return null;
+    const lower = targetName.toLowerCase();
+    if (typeof headers.get === "function") return headers.get(targetName) ?? headers.get(lower) ?? null;
+    if (Array.isArray(headers)) return (headers.find((h) => h && typeof h.name === "string" && h.name.toLowerCase() === lower) || {}).value ?? null;
+    if (typeof headers === "object") {
+      const k = Object.keys(headers).find((key) => key.toLowerCase() === lower);
+      return k !== undefined ? (headers[k] ?? null) : null;
+    }
+    return null;
+  }
+
+  function extractRateLimitHeaderSnapshot(headers) {
+    const out = {};
+    for (const name of RATE_LIMIT_HEADERS) {
+      const raw = readHeaderValue(headers, name);
+      if (raw == null) continue;
+      const clean = String(raw).replace(/[\r\n]+/g, " ").trim().slice(0, 128);
+      if (clean) out[name] = clean;
+    }
+    return out;
+  }
+
+  function logTradeResponseError(details) {
+    if (!details || typeof details.statusCode !== "number" || (details.statusCode >= 200 && details.statusCode < 300)) return null;
+    const status = details.statusCode;
+    const rateLimit = extractRateLimitHeaderSnapshot(details.responseHeaders || details.headers);
+    const meta = Object.keys(rateLimit).length > 0 ? { status, rateLimit } : { status };
+    log(status >= 500 ? "error" : "warn", `Trade API HTTP ${status}`, meta);
+    return meta;
+  }
 
   function mergeChunks(chunks) {
-    let totalLength = 0;
-    for (const chunk of chunks) totalLength += chunk.byteLength;
-    const merged = new Uint8Array(totalLength);
-    let offset = 0;
-    for (const chunk of chunks) {
-      merged.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
+    let total = 0;
+    for (const c of chunks) total += c.byteLength;
+    const merged = new Uint8Array(total);
+    for (let offset = 0, i = 0; i < chunks.length; i += 1) { merged.set(chunks[i], offset); offset += chunks[i].byteLength; }
     return merged;
   }
 
@@ -69,7 +105,8 @@
 
   const PASSIVE_INGEST_TIMEOUT_MS = 4000;
 
-  async function tryPassiveIngest({ searchId, league, searchUrl, items }) {
+  async function tryPassiveIngest({ searchId, league, searchUrl, items, batchId }) {
+    const corrId = batchId || generateBatchId();
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), PASSIVE_INGEST_TIMEOUT_MS);
     try {
@@ -82,17 +119,20 @@
       const lm = getMonitor();
       if (lm) lm.setBackendOnline(true);
       if (!harvestResp.ok) {
-        log("warn", `Passive ingest returned HTTP ${harvestResp.status}`, { status: harvestResp.status, items: items.length }, searchId);
+        const rateLimit = extractRateLimitHeaderSnapshot(harvestResp.headers);
+        const meta = { batchId: corrId, status: harvestResp.status, items: items.length };
+        if (Object.keys(rateLimit).length > 0) meta.rateLimit = rateLimit;
+        log("warn", `Passive ingest returned HTTP ${harvestResp.status}`, meta, searchId);
         return true;
       }
       const hData = await harvestResp.json().catch(() => null);
       const ready = Boolean(hData && (hData.auto_trained || hData.model_mode === "dual"));
-      log("info", "Passive ingest after 404", { items: items.length, harvested: hData ? hData.harvested : 0, autoTrained: Boolean(hData && hData.auto_trained), ready }, searchId);
+      log("info", "Passive ingest after 404", { batchId: corrId, items: items.length, harvested: hData ? hData.harvested : 0, autoTrained: Boolean(hData && hData.auto_trained), ready }, searchId);
       return !ready;
     } catch (err) {
       const lm = getMonitor();
       if (lm) lm.setBackendOnline(false);
-      log("warn", "Passive ingest network error", { error: err instanceof Error ? err.message : String(err) }, searchId);
+      log("warn", "Passive ingest network error", { batchId: corrId, error: err instanceof Error ? err.message : String(err) }, searchId);
       return true;
     } finally {
       clearTimeout(timeoutId);
@@ -157,6 +197,7 @@
     }
 
     const source = isLive ? "live" : "passive";
+    const batchId = generateBatchId();
     const endpointUrl = `${BACKEND_BASE_URL}/api/watchlists/${encodeURIComponent(searchId)}/live-hit`;
     const reqBody = JSON.stringify({ league, search_url: searchUrl, source, items: json.result });
     const controller = new AbortController();
@@ -173,11 +214,11 @@
 
       if (response.status === 404) {
         if (source === "passive") {
-          meta.unbootstrapped = await tryPassiveIngest({ searchId, league, searchUrl, items: json.result });
+          meta.unbootstrapped = await tryPassiveIngest({ searchId, league, searchUrl, items: json.result, batchId });
         } else {
           meta.unbootstrapped = true;
           meta.updatedAt = new Date().toISOString();
-          log("warn", "Live hit 404 (unbootstrapped watchlist)", { items: json.result.length }, searchId);
+          log("warn", "Live hit 404 (unbootstrapped watchlist)", { batchId, items: json.result.length }, searchId);
         }
         tabState.updateUnbootstrappedBadge(details.tabId, meta.unbootstrapped);
         tabState.searchCache.set(searchId, meta);
@@ -188,10 +229,13 @@
 
       if (!response.ok) {
         const msg = `Backend live-hit returned HTTP ${response.status}`;
-        log(response.status >= 500 ? "error" : "warn", msg, { status: response.status, source, items: json.result.length }, searchId);
+        const rateLimit = extractRateLimitHeaderSnapshot(response.headers);
+        const errMeta = { batchId, status: response.status, source, items: json.result.length };
+        if (Object.keys(rateLimit).length > 0) errMeta.rateLimit = rateLimit;
+        log(response.status >= 500 ? "error" : "warn", msg, errMeta, searchId);
         if (lm) {
           if (isLive) lm.recordError(details.tabId, searchId, msg, response.status);
-          if (response.status >= 500) lm.enqueueRetry({ searchId, url: endpointUrl, body: reqBody, tabId: details.tabId, source });
+          if (response.status >= 500) lm.enqueueRetry({ searchId, url: endpointUrl, body: reqBody, tabId: details.tabId, source, batchId });
         }
         if (cacheDirty) await tabState.saveCacheToSession();
         return;
@@ -208,11 +252,11 @@
       payload = await response.json();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      log("error", "Backend live-hit network failure; queued retry", { error: msg, source, items: json.result.length }, searchId);
+      log("error", "Backend live-hit network failure; queued retry", { batchId, error: msg, source, items: json.result.length }, searchId);
       if (lm) {
         lm.setBackendOnline(false);
         if (isLive) lm.recordError(details.tabId, searchId, msg, 0);
-        lm.enqueueRetry({ searchId, url: endpointUrl, body: reqBody, tabId: details.tabId, source });
+        lm.enqueueRetry({ searchId, url: endpointUrl, body: reqBody, tabId: details.tabId, source, batchId });
       }
       if (cacheDirty) await tabState.saveCacheToSession();
       return;
@@ -223,7 +267,7 @@
     if (cacheDirty) await tabState.saveCacheToSession();
     const results = payload && Array.isArray(payload.results) ? payload.results : [];
     if (isLive && lm) lm.recordCapture(details.tabId, searchId, json.result.length, tabUrl);
-    log("info", `Scored ${source} fetch capture`, { source, items: json.result.length, scored: results.length }, searchId);
+    log("info", `Scored ${source} fetch capture`, { batchId, source, items: json.result.length, scored: results.length }, searchId);
     if (results.length > 0 && typeof details.tabId === "number" && details.tabId >= 0 && ext && ext.tabs) {
       ext.tabs.sendMessage(details.tabId, { type: "SCORE_BADGES", results }).catch(() => {});
     }
@@ -284,10 +328,20 @@
       { urls: TRADE_API_URLS },
       ["blocking"]
     );
+    if (ext.webRequest.onHeadersReceived) {
+      ext.webRequest.onHeadersReceived.addListener(
+        (details) => { if (details && typeof details.statusCode === "number" && (details.statusCode === 429 || details.statusCode < 200 || details.statusCode >= 300)) logTradeResponseError(details); },
+        { urls: TRADE_API_URLS },
+        ["responseHeaders"]
+      );
+    }
     return true;
   }
 
-  const api = { mergeChunks, tryPassiveIngest, handleSearchResponse, handleFetchResponse, handleCapturedBody, installStreamTap };
+  const api = {
+    mergeChunks, generateBatchId, extractRateLimitHeaderSnapshot, logTradeResponseError,
+    tryPassiveIngest, handleSearchResponse, handleFetchResponse, handleCapturedBody, installStreamTap,
+  };
   root.FloorWatchStreamTap = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : self);

@@ -8,7 +8,9 @@
   const AUTO_REFRESH_CHECK_MS = 60 * 1000;
   const BACKOFF_MS = [2000, 5000, 15000, 30000];
   const DROP_STATUSES = new Set([400, 404, 422]);
-  const STATUS_RANK = { connected: 0, idle: 1, stale: 2, error: 3, backend_offline: 4 };
+  const VALID_WS_STATES = new Set(["connected", "reconnecting", "disconnected", "unknown"]);
+  const STATUS_RANK = { connected: 0, idle: 1, reconnecting: 2, stale: 3, disconnected: 4, error: 5, backend_offline: 6 };
+  const normalizeWsState = (s) => (typeof s === "string" && VALID_WS_STATES.has(s) ? s : "unknown");
 
   const tabs = new Map();
   let queue = [];
@@ -31,6 +33,7 @@
       e = {
         tabId, searchId: searchId || "", url: url || "", openedAt: now, lastCaptureAt: null, hitsCount: 0,
         lastError: null, lastErrorAt: null, lastStatusCode: null, autoRefresh: false, autoRefreshPausedReason: null, lastRefreshAt: now,
+        wsState: "unknown", prevWsState: "unknown", wsUpdatedAt: null,
       };
       tabs.set(tabId, e);
     } else {
@@ -42,6 +45,18 @@
 
   function recordLiveTab(tabId, searchId, url, nowMs) {
     return typeof tabId === "number" && tabId >= 0 ? ensureTab(tabId, searchId, url, nowMs) : null;
+  }
+
+  function recordWsState(tabId, wsState, url, nowMs) {
+    if (typeof tabId !== "number" || tabId < 0) return null;
+    const now = nowOr(nowMs);
+    const d = root.FloorWatchDomains;
+    const inferredId = url && d && typeof d.extractTabSearchId === "function" ? d.extractTabSearchId(url) : "";
+    const e = ensureTab(tabId, inferredId, url || "", now);
+    e.prevWsState = e.wsState;
+    e.wsState = normalizeWsState(wsState);
+    e.wsUpdatedAt = now;
+    return e;
   }
 
   function recordCapture(tabId, searchId, itemCount, url, nowMs) {
@@ -89,6 +104,8 @@
   function computeTabStatus(e, now) {
     if (!backendOnline) return "backend_offline";
     if (e.lastError && (e.lastCaptureAt === null || (e.lastErrorAt !== null && e.lastErrorAt >= e.lastCaptureAt))) return "error";
+    if (e.wsState === "disconnected") return "disconnected";
+    if (e.wsState === "reconnecting") return "reconnecting";
     if (e.lastCaptureAt !== null) {
       const age = now - e.lastCaptureAt;
       if (age > STALE_MS) return "stale";
@@ -105,6 +122,7 @@
       id: nextSeqId++, searchId: item.searchId || "", url: item.url,
       body: typeof item.body === "string" ? item.body : JSON.stringify(item.body || {}),
       tabId: typeof item.tabId === "number" ? item.tabId : null, source: item.source || "live",
+      batchId: item.batchId || null,
       attempts: 0, nextAttemptAt: now, enqueuedAt: now,
     });
     return queue.length;
@@ -136,7 +154,7 @@
           if (resp && resp.ok) { backendOnline = true; sent += 1; }
           else if (DROP_STATUSES.has(status) || (status > 0 && status < 500)) {
             backendOnline = true; dropped += 1;
-            log("warn", `Dropped retry item after HTTP ${status}`, { status, url: item.url }, item.searchId);
+            log("warn", `Dropped retry item after HTTP ${status}`, { status, url: item.url, batchId: item.batchId }, item.searchId);
           } else {
             if (status === 0) backendOnline = false;
             scheduleBackoff(item, now); nextQueue.push(item); deferred += 1;
@@ -144,7 +162,7 @@
         } catch (err) {
           backendOnline = false; networkFailed = true;
           scheduleBackoff(item, now); nextQueue.push(item); deferred += 1;
-          log("warn", "Retry flush backend unreachable", { error: err instanceof Error ? err.message : String(err) }, item.searchId);
+          log("warn", "Retry flush backend unreachable", { error: err instanceof Error ? err.message : String(err), batchId: item.batchId }, item.searchId);
         } finally {
           if (timer !== null) clearTimeout(timer);
         }
@@ -204,7 +222,8 @@
       if (STATUS_RANK[status] > STATUS_RANK[overall]) overall = status;
       if (e.lastCaptureAt !== null && (maxLastCaptureAt === null || e.lastCaptureAt > maxLastCaptureAt)) maxLastCaptureAt = e.lastCaptureAt;
       tabList.push({
-        tabId: e.tabId, searchId: e.searchId, url: e.url, status, lastCaptureAt: e.lastCaptureAt,
+        tabId: e.tabId, searchId: e.searchId, url: e.url, status, wsState: e.wsState, wsUpdatedAt: e.wsUpdatedAt,
+        lastCaptureAt: e.lastCaptureAt,
         lastCaptureAgeMs: e.lastCaptureAt !== null ? Math.max(0, now - e.lastCaptureAt) : null, hitsCount: e.hitsCount,
         lastError: e.lastError, lastStatusCode: e.lastStatusCode, autoRefresh: e.autoRefresh,
         autoRefreshPausedReason: e.autoRefreshPausedReason, lastRefreshAt: e.lastRefreshAt,
@@ -222,7 +241,7 @@
 
   const api = {
     MAX_QUEUE, IDLE_MS, STALE_MS, AUTO_REFRESH_INTERVAL_MS, BACKOFF_MS,
-    recordLiveTab, recordCapture, recordError, removeTab, enqueueRetry, flushRetries, getQueueDepth,
+    recordLiveTab, recordWsState, recordCapture, recordError, removeTab, enqueueRetry, flushRetries, getQueueDepth,
     setBackendOnline, setAutoRefresh, pauseAutoRefresh, checkAutoRefresh, startAutoRefreshTimer, stopAutoRefreshTimer,
     getSnapshot, resetForTests,
   };
