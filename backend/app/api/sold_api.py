@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Query, Request
 
 from app.api.common import (
@@ -85,3 +87,20 @@ async def verify_sold_listings(
             active_cache.pop(sid, None)
 
     return VerifySoldResponse(search_id=search_id, **counts)
+
+
+@router.get("/listings/{listing_id}/price-history")
+async def get_listing_price_history(
+    listing_id: str,
+    request: Request,
+    search_id: str | None = Query(default=None),
+) -> dict[str, Any]:
+    """Return append-only chronological price history and drop summary for a listing."""
+    repo = request.app.state.repo
+    summary = repo.get_listing_price_history_summary(listing_id, search_id=search_id)
+    return {
+        "listing_id": summary["listing_id"],
+        "history": summary["history"],
+        "price_drops": summary["price_drops_count"],
+        "total_drop_pct": summary["total_drop_pct"],
+    }

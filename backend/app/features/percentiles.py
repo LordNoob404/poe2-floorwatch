@@ -151,6 +151,7 @@ def compute_weighted_roll_percentile(
     mod_weights: dict[str, float] | None,
     polarity_overrides: dict[str, Literal["higher", "lower"]] | None = None,
     negative_mod_hashes: list[str] | set[str] | None = None,
+    focus_targets: set[str] | frozenset[str] | None = None,
 ) -> float | None:
     """Compute value-weighted joint roll upper-tail percentile (%) using Spearman mod weights."""
     if not mod_weights:
@@ -158,6 +159,10 @@ def compute_weighted_roll_percentile(
     polarities = polarity_overrides or {}
     neg_set = set(negative_mod_hashes) if negative_mod_hashes else set()
     explicit_hashes = extracted.explicit_stat_hashes or list(extracted.mod_values.keys())
+    if focus_targets:
+        focused = [h for h in explicit_hashes if h in focus_targets]
+        if focused:
+            explicit_hashes = focused
     has_vaal_oob = _has_vaal_oob(extracted, explicit_hashes)
 
     dp_items: list[tuple[float, float, float, str, float]] = []
@@ -202,6 +207,7 @@ def compute_roll_percentiles(
     extracted: ExtractedItem,
     active_listings: list[dict[str, Any]],
     polarity_overrides: dict[str, Literal["higher", "lower"]] | None = None,
+    focus_targets: set[str] | frozenset[str] | None = None,
 ) -> tuple[float | None, list[ModRollSummary]]:
     """Compute joint roll upper-tail percentile and per-mod summary.
 
@@ -244,6 +250,11 @@ def compute_roll_percentiles(
     summaries: list[ModRollSummary] = []
 
     has_vaal_oob = _has_vaal_oob(extracted, explicit_hashes)
+    active_focus: set[str] | None = None
+    if focus_targets:
+        matched_focus = {h for h in explicit_hashes if h in focus_targets and h in extracted.mod_values}
+        if matched_focus:
+            active_focus = matched_focus
 
     for h in explicit_hashes:
         if h not in extracted.mod_values:
@@ -252,6 +263,7 @@ def compute_roll_percentiles(
         label = extracted.mod_labels.get(h, h)
         polarity = polarities.get(h, "higher")
         raw_bounds = extracted.mod_bounds.get(h)
+        in_focus = active_focus is None or h in active_focus
 
         mod_range: list[float] | None = None
         top_pct: float | None = None
@@ -271,7 +283,8 @@ def compute_roll_percentiles(
             if include_exact:
                 p_i = (v - eff_a + 1.0) / (eff_b - eff_a + 1.0) if polarity == "lower" else (eff_b - v + 1.0) / (eff_b - eff_a + 1.0)
                 p_i = _clip_prob(p_i)
-                exact_items.append((v, eff_a, eff_b, polarity, 1.0))
+                if in_focus:
+                    exact_items.append((v, eff_a, eff_b, polarity, 1.0))
                 top_pct = round(p_i * 100.0, 2)
         else:
             pool_vals = pool_by_hash.get(h)
@@ -281,7 +294,8 @@ def compute_roll_percentiles(
                 else:
                     better_or_eq = sum(1 for pv in pool_vals if pv >= v)
                 p_i = _clip_prob(better_or_eq / len(pool_vals))
-                emp_ps.append(p_i)
+                if in_focus:
+                    emp_ps.append(p_i)
                 top_pct = round(p_i * 100.0, 2)
 
         summaries.append(

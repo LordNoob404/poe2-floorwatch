@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from app.db.price_history_repo import fetch_existing_prices_conn, record_price_changes_conn
 from app.db.repo_base import (
     _parse_json_dict,
     _parse_utc_iso,
@@ -77,6 +78,7 @@ class ListingsRepoMixin:
                 wrow = conn.execute("SELECT league FROM watchlists WHERE search_id = ?", (search_id,)).fetchone()
                 default_league = str(wrow["league"]) if wrow is not None else None
             params = [self._prepare_listing_params(search_id, r, now, default_league=default_league) for r in rows]
+            prev_prices = fetch_existing_prices_conn(conn, search_id, [p[0] for p in params])
             conn.executemany(
                 "INSERT INTO listings ("
                 "listing_id, search_id, league, item_name, item_group, indexed_at, first_seen_at, last_seen_at, "
@@ -98,6 +100,7 @@ class ListingsRepoMixin:
                 "net_price_exalt = excluded.net_price_exalt",
                 params,
             )
+            record_price_changes_conn(conn, search_id, rows, prev_prices, now)
         return len(params)
 
     def mark_missing_listings_gone(

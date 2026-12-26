@@ -8,8 +8,15 @@ from typing import Any, Literal, Protocol, runtime_checkable
 from pydantic import BaseModel, Field
 
 from app.schemas_v2 import (
+    AlertTestRequest,
+    AlertTestResponse,
     DecodedSearchQuery,
+    DeleteWatchlistResponse,
     DesiredPref,
+    FloorAttribution,
+    FloorAttributionEntry,
+    FXRefreshRequest,
+    FXSnapshot,
     ListingImportRequest,
     ListingImportResponse,
     LogBatchRequest,
@@ -17,7 +24,10 @@ from app.schemas_v2 import (
     LogsResponse,
     MarketPriorSummary,
     MarketStatusResponse,
+    MuteRequest,
+    MuteResponse,
     NormalizedImportItem,
+    RetrainResponse,
     RuneValuationResponse,
     SuggestionActionResponse,
     WatchlistSuggestion,
@@ -57,6 +67,8 @@ class WatchlistConfig(BaseModel):
     alert_gate_mode: Literal["market_only", "fit_and_deal", "require_desired_mins"] = "market_only"
     min_fit_score: float = 0.0
     focus_training_on_desired: bool = False
+    focus_mode: Literal["normal", "only_desired"] = "normal"
+    min_confidence_score: float = Field(default=0.0, ge=0.0, le=100.0)
     use_net_rune_price: bool = False
     min_exalt_per_10k_gold: float = Field(default=0.0, ge=0.0)
 
@@ -169,6 +181,11 @@ class ScoredHit(BaseModel):
     player_fit_score: float | None = None
     desired_roll_top_pct: float | None = None
     meets_desired_mins: bool | None = None
+    confidence_score: float | None = None
+    confidence_band: Literal["high", "medium", "low"] | None = None
+    confidence_reasons: list[str] = Field(default_factory=list)
+    focus_mode_active: bool = False
+    floor_attribution: FloorAttribution | None = None
 
 
 class ModelDiagnostics(BaseModel):
@@ -297,6 +314,8 @@ class WatchlistConfigPatch(BaseModel):
     alert_gate_mode: Literal["market_only", "fit_and_deal", "require_desired_mins"] | None = None
     min_fit_score: float | None = None
     focus_training_on_desired: bool | None = None
+    focus_mode: Literal["normal", "only_desired"] | None = None
+    min_confidence_score: float | None = Field(default=None, ge=0.0, le=100.0)
     use_net_rune_price: bool | None = None
     min_exalt_per_10k_gold: float | None = Field(default=None, ge=0.0)
 
@@ -310,8 +329,12 @@ class BucketDiagnostic(BaseModel):
     p50_exalt: float
     oof_sigma: float
     sold_24h: int = 0
+    verified_gone_24h: int = 0
+    removed_fast_24h: int = 0
     median_time_to_sell_hours: float | None = None
     median_clearing_exalt: float | None = None
+    confidence_score: float | None = None
+    confidence_band: Literal["high", "medium", "low"] | None = None
 
 
 class DriftStatus(BaseModel):
@@ -337,20 +360,6 @@ class SimulateResponse(BaseModel):
     would_alert_total: int
     tier_counts: dict[str, int]
     sample_hits: list[ScoredHit] = Field(default_factory=list)
-
-
-class RetrainResponse(BaseModel):
-    search_id: str
-    sample_count: int
-    model_mode: Literal["dual", "pareto_only"]
-    cv_mdape: float | None = None
-    cv_coverage: float | None = None
-    cv_skill_score: float | None = None
-
-
-class DeleteWatchlistResponse(BaseModel):
-    deleted: bool
-    search_id: str
 
 
 class WatchlistSummary(BaseModel):
@@ -379,36 +388,6 @@ class WatchlistSummary(BaseModel):
     negative_mod_warnings: list[str] = Field(default_factory=list)
     market_prior: MarketPriorSummary | None = None
     search_query: DecodedSearchQuery | None = None
-
-
-class FXSnapshot(BaseModel):
-    league: str
-    fetched_at: str | None = None
-    stale: bool = False
-    provider: str | None = None
-    rates: dict[str, float] = Field(default_factory=dict)
-    volumes: dict[str, float] = Field(default_factory=dict)
-
-
-class FXRefreshRequest(BaseModel):
-    league: str | None = None
-
-
-class AlertTestRequest(BaseModel):
-    tier: Literal[1, 2, 3] = 1
-
-
-class AlertTestResponse(BaseModel):
-    dispatched: bool
-    sound: str
-
-
-class MuteRequest(BaseModel):
-    muted: bool
-
-
-class MuteResponse(BaseModel):
-    muted: bool
 
 
 @runtime_checkable

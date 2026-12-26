@@ -28,23 +28,23 @@ Ordered from highest priority (`P0`) to lowest priority (`P4`). All root-cause n
 
 - [x] **8. Decode & Understand Actual Search Queries in Backend** ([notes](STUDY_NOTES.md#p1-decode-search-queries))
 - [x] **9. PoE2 Structural Price Cliffs (`sanctified`, `twice_corrupted`, `mutated`, Vaal `implicitMods`, Multi-Enchant)** ([notes](STUDY_NOTES.md#p1-poe2-structural-cliffs))
-- [ ] **10. Paced Multi-Band Auto-Gather Queue (Extension)** ([notes](STUDY_NOTES.md#p1-auto-gather-queue))
-- [ ] **11. Sold-Item Tracking Fixes & Listing Price-History Table** ([notes](STUDY_NOTES.md#p1-sold-tracking-and-price-history))
+- [x] **10. Paced Multi-Band Auto-Gather Queue (Extension)** ([notes](STUDY_NOTES.md#p1-auto-gather-queue))
+- [x] **11. Sold-Item Tracking Fixes & Listing Price-History Table** ([notes](STUDY_NOTES.md#p1-sold-tracking-and-price-history))
 - [x] **12. Real WebSocket-Status Detection on Background `/live` Tabs** ([notes](STUDY_NOTES.md#p1-live-websocket-health))
-- [ ] **13. Confidence Score System (Per-Hit & Per-Bucket, `0–100%`)** ([notes](STUDY_NOTES.md#p1-confidence-score))
+- [x] **13. Confidence Score System (Per-Hit & Per-Bucket, `0–100%`)** ([notes](STUDY_NOTES.md#p1-confidence-score))
 - [x] **14. Logging & Diagnostics Audit / Improvements** ([notes](STUDY_NOTES.md#p1-logging-audit))
-- [ ] **14b. "Only These Stats/Properties Matter" (Focus / Dominant-Stat Mode)** ([notes](STUDY_NOTES.md#p1-focus-stat-mode))
+- [x] **14b. "Only These Stats/Properties Matter" (Focus / Dominant-Stat Mode)** ([notes](STUDY_NOTES.md#p1-focus-stat-mode))
 
 ## P2 — Player Features, UX Clarity & Model Guardrails
 
 - [x] **15. Closed-Loop Alert Precision Scorecard (Self-Evaluation)** ([notes](STUDY_NOTES.md#p2-alert-precision-scorecard))
-- [ ] **16. Per-Listing Price Attribution ("Why Is Floor `1,980 ex`?")** ([notes](STUDY_NOTES.md#p2-per-listing-attribution))
+- [x] **16. Per-Listing Price Attribution ("Why Is Floor `1,980 ex`?")** ([notes](STUDY_NOTES.md#p2-per-listing-attribution))
 - [x] **17. Gold-Fee Efficiency Gating (`min_exalt_per_10k_gold`)** ([notes](STUDY_NOTES.md#p2-gold-efficiency-gate))
-- [ ] **18. Champion-vs-Challenger Model Promotion & Rollback** ([notes](STUDY_NOTES.md#p2-champion-challenger))
+- [x] **18. Champion-vs-Challenger Model Promotion & Rollback** ([notes](STUDY_NOTES.md#p2-champion-challenger))
 - [x] **19. `Desired Corrupted` Feature (Over-Range Vaal Rolls)** ([notes](STUDY_NOTES.md#p2-desired-corrupted))
 - [x] **20. UI Info Labels & Plain-English Explanations** ([notes](STUDY_NOTES.md#p2-ui-explanations))
 - [x] **21. Currency UX & Alias Coverage — Regal Orbs & Orbs of Alchemy** ([notes](STUDY_NOTES.md#p2-currency-regal-alch))
-- [ ] **22. Optional Periodic Sweep for Queued Items (`30–60 min`)** ([notes](STUDY_NOTES.md#p2-periodic-sweep))
+- [x] **22. Optional Periodic Sweep for Queued Items (`30–60 min`)** ([notes](STUDY_NOTES.md#p2-periodic-sweep))
 
 ## P3 — Scale, Multi-League & Convenience Polish
 
@@ -60,6 +60,7 @@ Ordered from highest priority (`P0`) to lowest priority (`P4`). All root-cause n
 - [x] **29. Headless Browser E2E Smoke Check & Updated `README.md`** ([notes](STUDY_NOTES.md#p4-browser-e2e-readme))
 - [x] **30. Read-Only Agentic Debug & Inspection CLI (`floorwatch.ps1`, `backend/cli.py`, `docs/AGENT_CLI.md`)**
 - [x] **31. Auto-Suggestions Overhaul & Interactive Stat Price / Corruption Curve (`GET /api/suggestions/stat-curve`, `stat_curve_chart.js`)**
+- [x] **32. Phase 2 Empirical ML Upgrades (Henderson Method 3 EB Shrinkage, Auto-Variant Splitting, Cold-Start Market Prior & Clean-Bucket Discrepancy)**
 
 ---
 

@@ -214,6 +214,20 @@ export function renderFeed() {
       fitBadge.title = `Player Fit Score: ${fitVal}/100${minNote}`;
       nameLine.appendChild(fitBadge);
     }
+    if (typeof hit.confidence_score === "number" && Number.isFinite(hit.confidence_score)) {
+      const cVal = Math.round(hit.confidence_score);
+      const cBand = hit.confidence_band || (cVal >= 70 ? "high" : cVal >= 45 ? "medium" : "low");
+      const cCls = cBand === "high" ? "badge-fit-high" : cBand === "medium" ? "badge-fit-mid" : "badge-fit-low";
+      const cBadge = el("span", "badge mono " + cCls, `Conf ${cVal}%`);
+      const reasons = Array.isArray(hit.confidence_reasons) && hit.confidence_reasons.length > 0 ? " — " + hit.confidence_reasons.join("; ") : "";
+      cBadge.title = `Estimate Confidence: ${cVal}% (${cBand})${reasons}`;
+      nameLine.appendChild(cBadge);
+    }
+    if (hit.focus_mode_active) {
+      const fBadge = el("span", "badge badge-dual", "FOCUS");
+      fBadge.title = "Dominant-Stat Focus Mode: Pareto and roll percentiles scored only on pinned desired stats.";
+      nameLine.appendChild(fBadge);
+    }
     if (hit.new_market_high_roll) {
       nameLine.appendChild(el("span", "badge badge-high-roll", "NEW HIGH"));
     }

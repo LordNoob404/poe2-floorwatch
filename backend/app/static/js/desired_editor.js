@@ -11,6 +11,7 @@ const GATE_MODES = [
 const DESIRED_TIP = "Layer B personal fit score vs objective P20/P50 market floors: ranks listings by your pinned mods without distorting market price estimates.";
 const GATE_MODE_TIP = "market_only: alert on objective deals alone. fit_and_deal: also require Min Fit Score. require_desired_mins: block alerts unless every required mod meets its minimum.";
 const FOCUS_TIP = "Opt-in: gently up-weights training loss 1.5x on listings matching your desired mods so the model is sharper there without biasing price.";
+const FOCUS_ONLY_TIP = "Dominant-Stat Focus Mode: restricts Pareto comparables and roll percentiles strictly to your pinned stats (ideal for single-stat uniques like Threaded Light).";
 const NET_RUNE_TIP = "Subtracts 80% of socketed rune/soul-core market value from listing price before training and comparison for fairer item-only valuations.";
 
 export function makeInfoTip(text, extraCls) {
@@ -136,6 +137,8 @@ export function buildDesiredEditor(wl, onUpdated) {
 
   const checkRow = el("div", "desired-check-row");
   checkRow.append(
+    makeCheckbox("Only pinned stats matter (Focus Mode)", cfg.focus_mode === "only_desired", FOCUS_ONLY_TIP, (c, i) =>
+      applyPatch({ focus_mode: c ? "only_desired" : "normal" }, i, c ? "Focus Mode enabled (only pinned stats matter)" : "Focus Mode disabled")),
     makeCheckbox("Focus training on desired", cfg.focus_training_on_desired, FOCUS_TIP, (c, i) =>
       applyPatch({ focus_training_on_desired: c }, i, c ? "Desired focus weighting enabled" : "Desired focus weighting disabled")),
     makeCheckbox("Use net rune price", cfg.use_net_rune_price, NET_RUNE_TIP, (c, i) =>

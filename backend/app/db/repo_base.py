@@ -12,6 +12,7 @@ from typing import Any, Iterator
 
 from app.db.database import DEFAULT_DB_PATH, connect, init_db
 from app.features.query_decoder import decode_search_query
+from app.ml.confidence import compute_bucket_confidence
 from app.schemas import BucketDiagnostic, DriftStatus, WatchlistConfig, WatchlistSummary
 from app.schemas_v2 import DecodedSearchQuery
 
@@ -145,7 +146,11 @@ def _row_to_watchlist_summary(
         for b in raw_buckets:
             if isinstance(b, dict):
                 try:
-                    buckets.append(BucketDiagnostic.model_validate(b))
+                    bd = BucketDiagnostic.model_validate(b)
+                    if bd.confidence_score is None:
+                        cs, cb = compute_bucket_confidence(bd.sample_count, bd.oof_sigma)
+                        bd = bd.model_copy(update={"confidence_score": cs, "confidence_band": cb})
+                    buckets.append(bd)
                 except Exception:
                     continue
 

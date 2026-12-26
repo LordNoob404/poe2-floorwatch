@@ -177,6 +177,20 @@ CREATE TABLE IF NOT EXISTS watchlist_suggestions (
 CREATE INDEX IF NOT EXISTS idx_suggestions_status
     ON watchlist_suggestions (status, updated_at DESC);
 
+CREATE TABLE IF NOT EXISTS listing_price_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    search_id TEXT NOT NULL,
+    listing_id TEXT NOT NULL,
+    price_amount REAL NOT NULL,
+    price_currency TEXT NOT NULL,
+    price_exalt REAL,
+    observed_at TEXT NOT NULL,
+    source TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_price_history_lookup
+    ON listing_price_history (search_id, listing_id, observed_at);
+
 CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
     value_json TEXT NOT NULL,
@@ -237,6 +251,10 @@ def _migrate_db(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_app_logs_ts ON app_logs (ts DESC)")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_suggestions_status ON watchlist_suggestions (status, updated_at DESC)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_price_history_lookup "
+        "ON listing_price_history (search_id, listing_id, observed_at)"
     )
 
     missing_listings = conn.execute(

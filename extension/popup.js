@@ -230,6 +230,7 @@
       if (globalThis.FloorWatchPopupHealth && typeof globalThis.FloorWatchPopupHealth.setContext === "function") {
         globalThis.FloorWatchPopupHealth.setContext({ tabId: currentTabId, searchId: currentSearch ? currentSearch.searchId : "", url: (state && state.tabUrl) || "", isLiveUrl: Boolean(state && state.isLiveUrl) });
       }
+      if (globalThis.FloorWatchPopupQueue) globalThis.FloorWatchPopupQueue.setContext({ tabId: currentTabId, search: currentSearch, backendOnline });
       if (state && state.bootstrap) { renderProgress(state.bootstrap); }
     } catch (_) {
       searchInfo.style.display = "none";

@@ -105,6 +105,7 @@ function buildHeader(wl, cfg, deps) {
   const sub = el("div", "wl-sub");
   sub.appendChild(el("span", "", wl.league || "—"));
   if (wl.instant_buyout_only) sub.appendChild(el("span", "badge badge-neutral", "instant buyout"));
+  if (cfg.focus_mode === "only_desired") sub.appendChild(el("span", "badge badge-dual", "Focus Mode"));
   if (cfg.muted) sub.appendChild(el("span", "badge badge-warn", "muted"));
   sub.appendChild(makeBtn("Copy ID", "wl-copy-btn", () => copyText(wl.search_id, "search_id"), "Copy search_id: " + (wl.search_id || "")));
   const safeUrl = safeHttpUrl(wl.search_url);
@@ -214,12 +215,20 @@ function buildBucketsDrawer(wl, buckets) {
     while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
     ordered.forEach((b) => {
       const bRow = document.createElement("tr");
-      const nameTd = el("td", "bucket-label-cell", humanizeBucketKey(b.bucket_key).label);
+      const nameTd = el("td", "bucket-label-cell");
+      nameTd.appendChild(el("span", "", humanizeBucketKey(b.bucket_key).label));
+      if (isNum(b.confidence_score)) {
+        const cb = b.confidence_band || (b.confidence_score >= 70 ? "high" : b.confidence_score >= 45 ? "medium" : "low");
+        const pill = el("span", "badge mono " + (cb === "high" ? "badge-fit-high" : cb === "medium" ? "badge-fit-mid" : "badge-fit-low"), `${Math.round(b.confidence_score)}%`);
+        pill.style.marginLeft = "6px"; pill.title = `Bucket confidence: ${Math.round(b.confidence_score)}% (${cb})`;
+        nameTd.appendChild(pill);
+      }
       if (b.bucket_key) nameTd.title = String(b.bucket_key);
+      const soldText = b.verified_gone_24h > 0 ? `${bucketSold24h(b)} (${b.verified_gone_24h}v)` : String(bucketSold24h(b));
       bRow.append(
         nameTd, el("td", "num mono", fmtInt(Number(b.sample_count) || 0)),
         el("td", "num mono", fmtExalt(b.p20_exalt)), el("td", "num mono", fmtExalt(b.p50_exalt)),
-        el("td", "num mono", String(bucketSold24h(b))), el("td", "num mono", fmtTts(b.median_time_to_sell_hours)),
+        el("td", "num mono", soldText), el("td", "num mono", fmtTts(b.median_time_to_sell_hours)),
         el("td", "num mono", fmtExalt(b.median_clearing_exalt))
       );
       tbody.appendChild(bRow);
@@ -337,7 +346,14 @@ function buildAdvancedStats(wl) {
   const idRow = el("div", "wl-adv-id-row");
   const idVal = el("code", "wl-adv-id mono", wl.search_id || "—");
   idVal.title = wl.search_id || "";
-  idRow.append(el("span", "meta-label", "Raw Search ID"), idVal, makeBtn("Copy", "wl-copy-btn", () => copyText(wl.search_id, "search_id")));
+  const rbBtn = makeBtn("Rollback Model", "wl-copy-btn", async (btn) => {
+    btn.disabled = true;
+    try {
+      await apiJson("/api/watchlists/" + encodeURIComponent(wl.search_id) + "/model/rollback", { method: "POST" });
+      showToast("Rolled back to previous champion model", "ok");
+    } catch (err) { showToast("Rollback unavailable: " + err.message, "err"); } finally { btn.disabled = false; }
+  }, "Restore previous champion .pkl model if available");
+  idRow.append(el("span", "meta-label", "Raw Search ID"), idVal, makeBtn("Copy", "wl-copy-btn", () => copyText(wl.search_id, "search_id")), rbBtn);
   wrap.append(grid, idRow);
   return wrap;
 }

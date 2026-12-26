@@ -10,6 +10,7 @@ import { toggleModPolarity } from "./watchlists.js";
 
 export const DEAL_SCORE_TIP = "Composite 0–100 score combining discount vs floor, absolute savings, roll quality percentile, and signal strength. Higher is better.";
 export const SNR_TIP = "Signal-to-noise ratio in bucket σ (standard deviation) units: how far below the floor a price sits relative to typical market spread.";
+export const CONF_TIP = "0–100 reliability of this price floor based on bucket sample depth, comparable count, model/Pareto agreement, spread σ, and listing age.";
 
 export function makeInfoTip(text, extraCls) {
   const tip = el("span", "info-tip" + (extraCls ? " " + extraCls : ""), "?");
@@ -183,12 +184,43 @@ export function buildDetailRow(hit) {
   const ageInfo = fmtListingAge(hit.indexed_at, hit.listing_age_hours);
   const diagGrid = el("div", "diag-grid");
   diagGrid.appendChild(buildDiagBox("Deal Score", fmtDealScore(hit.deal_score), DEAL_SCORE_TIP));
+  const confText = typeof hit.confidence_score === "number" && Number.isFinite(hit.confidence_score)
+    ? `${Math.round(hit.confidence_score)}% (${hit.confidence_band || "—"})` : "—";
+  diagGrid.appendChild(buildDiagBox("Confidence", confText, CONF_TIP));
   diagGrid.appendChild(buildDiagBox("Listed Age", ageInfo.text));
   diagGrid.appendChild(buildDiagBox("Fair Value (P50)", fmtExalt(hit.model_median_exalt)));
   diagGrid.appendChild(buildDiagBox("Est. Profit (P50)", fmtSignedExalt(hit.expected_profit_exalt)));
-  diagGrid.appendChild(buildDiagBox("Gold Fee", fmtInt(hit.fee_gold)));
   diagGrid.appendChild(buildDiagBox("Ex / 10k Gold", fmtExalt(hit.exalt_per_10k_gold)));
   metaCol.appendChild(diagGrid);
+
+  const confReasons = Array.isArray(hit.confidence_reasons) ? hit.confidence_reasons : [];
+  if (confReasons.length > 0) {
+    const crRow = el("div", "meta-row");
+    crRow.appendChild(el("span", "meta-label", "Confidence Factors"));
+    const crVal = el("div", "meta-val");
+    confReasons.forEach((r) => crVal.appendChild(el("span", "chip", String(r))));
+    crRow.appendChild(crVal);
+    metaCol.appendChild(crRow);
+  }
+
+  const attr = hit.floor_attribution;
+  if (attr && typeof attr === "object" && typeof attr.bucket_base_exalt === "number") {
+    const attrRow = el("div", "meta-row");
+    attrRow.appendChild(el("span", "meta-label", "Why This Floor?"));
+    const attrVal = el("div", "meta-val");
+    attrVal.appendChild(el("span", "chip mono", `Bucket base: ${fmtExalt(attr.bucket_base_exalt)}`));
+    const entries = Array.isArray(attr.entries) ? attr.entries : [];
+    entries.forEach((e) => {
+      if (!e || typeof e.delta_exalt !== "number") return;
+      const sign = e.delta_exalt >= 0 ? "+" : "";
+      const valTag = typeof e.value === "number" ? ` (${fmtNum(e.value, 1)})` : "";
+      const cls = e.delta_exalt >= 0 ? "badge badge-dual mono" : "badge badge-warn mono";
+      attrVal.appendChild(el("span", cls, `${e.label || e.stat_hash || "Mod"}${valTag}: ${sign}${fmtExalt(e.delta_exalt)}`));
+    });
+    attrVal.appendChild(el("span", "chip mono", `→ Model floor: ${fmtExalt(attr.predicted_floor_exalt)}`));
+    attrRow.appendChild(attrVal);
+    metaCol.appendChild(attrRow);
+  }
 
   const itemStatsRow = el("div", "meta-row");
   itemStatsRow.appendChild(el("span", "meta-label", "Item Stats"));

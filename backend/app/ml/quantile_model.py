@@ -196,6 +196,7 @@ def train_quantile_model(
     desired_prefs: list[Any] | None = None,
     focus_training_on_desired: bool = False,
     use_net_rune_price: bool = False,
+    write_artifact: bool = True,
 ) -> tuple[ModelDiagnostics, dict[str, Any] | None]:
     """Train bucket-centered monotonic dual-quantile (q=0.20 & q=0.50) models and persist pickle bundle."""
     trained_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -334,8 +335,9 @@ def train_quantile_model(
         "n_features": prep["n_features"], "sample_count": n_samples,
         "cv_pinball_loss": cv_pinball, "cv_mdape": cv_mdape, "trained_at": trained_at,
     }
-    with artifact_path.open("wb") as fh:
-        pickle.dump(bundle, fh, protocol=pickle.HIGHEST_PROTOCOL)
+    if write_artifact:
+        with artifact_path.open("wb") as fh:
+            pickle.dump(bundle, fh, protocol=pickle.HIGHEST_PROTOCOL)
 
     return ModelDiagnostics(
         sample_count=n_samples, mode="dual", cv_pinball_loss=cv_pinball, cv_mdape=cv_mdape,

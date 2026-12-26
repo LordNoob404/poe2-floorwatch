@@ -11,7 +11,7 @@ from app.db.database import optimize_db
 from app.db.precision_queries import query_alert_precision_scorecard
 from app.db.repo_base import _format_raw_price, _parse_json_dict
 from app.features.corruption import is_shared_item_group
-from app.schemas import DriftStatus, ModRollSummary, ScoredHit
+from app.schemas import DriftStatus, FloorAttribution, ModRollSummary, ScoredHit
 
 
 _UPSERT_LIVE_EVENT_SQL = """
@@ -138,6 +138,11 @@ class EventsRepoMixin:
             "player_fit_score": hit.player_fit_score,
             "desired_roll_top_pct": hit.desired_roll_top_pct,
             "meets_desired_mins": hit.meets_desired_mins,
+            "confidence_score": hit.confidence_score,
+            "confidence_band": hit.confidence_band,
+            "confidence_reasons": list(hit.confidence_reasons or []),
+            "focus_mode_active": bool(hit.focus_mode_active),
+            "floor_attribution": hit.floor_attribution.model_dump() if hit.floor_attribution is not None else None,
         }
         if explanation:
             payload.update(explanation)
@@ -302,6 +307,15 @@ class EventsRepoMixin:
                     player_fit_score=exp.get("player_fit_score"),
                     desired_roll_top_pct=exp.get("desired_roll_top_pct"),
                     meets_desired_mins=exp.get("meets_desired_mins"),
+                    confidence_score=exp.get("confidence_score"),
+                    confidence_band=exp.get("confidence_band") if exp.get("confidence_band") in ("high", "medium", "low") else None,
+                    confidence_reasons=list(exp.get("confidence_reasons") or []),
+                    focus_mode_active=bool(exp.get("focus_mode_active", False)),
+                    floor_attribution=(
+                        FloorAttribution.model_validate(exp["floor_attribution"])
+                        if isinstance(exp.get("floor_attribution"), dict)
+                        else None
+                    ),
                 )
             )
             if len(hits) >= lim:

@@ -167,3 +167,66 @@ class DecodedSearchQuery(BaseModel):
     stat_filters: list[DecodedStatFilter] = Field(default_factory=list)
     is_filtered: bool = False
     summary_text: str = "Unfiltered item search"
+
+
+class FloorAttributionEntry(BaseModel):
+    """Single mod contribution to a predicted model floor (P2 #16)."""
+
+    label: str
+    stat_hash: str | None = None
+    value: float | None = None
+    delta_exalt: float
+
+
+class FloorAttribution(BaseModel):
+    """Bucket baseline + per-mod Exalt attribution breakdown (P2 #16)."""
+
+    bucket_base_exalt: float
+    predicted_floor_exalt: float
+    entries: list[FloorAttributionEntry] = Field(default_factory=list)
+
+
+class RetrainResponse(BaseModel):
+    search_id: str
+    sample_count: int
+    model_mode: Literal["dual", "pareto_only"]
+    cv_mdape: float | None = None
+    cv_coverage: float | None = None
+    cv_skill_score: float | None = None
+    promoted: bool = True
+    promotion_reason: str | None = None
+
+
+class DeleteWatchlistResponse(BaseModel):
+    deleted: bool
+    search_id: str
+
+
+class FXSnapshot(BaseModel):
+    league: str
+    fetched_at: str | None = None
+    stale: bool = False
+    provider: str | None = None
+    rates: dict[str, float] = Field(default_factory=dict)
+    volumes: dict[str, float] = Field(default_factory=dict)
+
+
+class FXRefreshRequest(BaseModel):
+    league: str | None = None
+
+
+class AlertTestRequest(BaseModel):
+    tier: Literal[1, 2, 3] = 1
+
+
+class AlertTestResponse(BaseModel):
+    dispatched: bool
+    sound: str
+
+
+class MuteRequest(BaseModel):
+    muted: bool
+
+
+class MuteResponse(BaseModel):
+    muted: bool

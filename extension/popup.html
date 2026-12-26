@@ -345,9 +345,25 @@
     </div>
   </div>
 
+  <details id="queue-section" class="card fq-card">
+    <summary><span>Gather Queue &amp; Sweep</span><span id="fq-summary-meta" class="fq-summary-meta">Empty</span></summary>
+    <div class="fq-actions">
+      <button id="fq-add-btn" type="button" disabled>Queue Tab</button>
+      <button id="fq-start-btn" type="button" class="fq-primary" disabled>Start</button>
+      <button id="fq-pause-btn" type="button" disabled>Pause</button>
+    </div>
+    <div id="fq-list" class="fq-list"><div class="fq-empty">No items queued.</div></div>
+    <div class="fq-sweep">
+      <label><input id="fq-sweep-cb" type="checkbox"> Periodic Sweep</label>
+      <select id="fq-sweep-interval"><option value="30">30m</option><option value="45" selected>45m</option><option value="60">60m</option></select>
+    </div>
+    <div id="fq-sweep-msg" class="fq-sweep-msg">Off by default (explicit opt-in only)</div>
+  </details>
+
   <button id="dashboard-btn" class="btn-link">Open Dashboard (127.0.0.1:8787)</button>
 
   <script src="lib/popup_health.js"></script>
+  <script src="lib/popup_queue.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

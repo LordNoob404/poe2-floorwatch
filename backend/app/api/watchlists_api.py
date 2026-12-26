@@ -254,6 +254,7 @@ async def retrain_watchlist(search_id: str, request: Request) -> RetrainResponse
             model_mode=diagnostics.mode, cv_mdape=diagnostics.cv_mdape,
         ).model_dump(),
     )
+    promo = scorer.get_last_promotion(m_key) if hasattr(scorer, "get_last_promotion") else None
     return RetrainResponse(
         search_id=search_id,
         sample_count=diagnostics.sample_count,
@@ -261,6 +262,8 @@ async def retrain_watchlist(search_id: str, request: Request) -> RetrainResponse
         cv_mdape=diagnostics.cv_mdape,
         cv_coverage=diagnostics.cv_coverage,
         cv_skill_score=diagnostics.cv_skill_score,
+        promoted=promo.promoted if promo is not None else True,
+        promotion_reason=promo.reason if promo is not None else None,
     )
 
 

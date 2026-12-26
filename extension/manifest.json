@@ -42,6 +42,8 @@
       "lib/search_client.js",
       "lib/sold_verifier.js",
       "lib/stratified.js",
+      "lib/gather_queue.js",
+      "lib/periodic_sweep.js",
       "lib/stream_tap.js",
       "background.js"
     ]

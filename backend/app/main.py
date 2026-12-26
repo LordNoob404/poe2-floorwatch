@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.alerts.dispatcher import AlertDispatcher
 from app.api.fx_sync import handle_fx_update
+from app.api.model_lifecycle_api import router as model_lifecycle_router
 from app.api.routes import SSEEventBus, router as api_router
 from app.db.database import DEFAULT_DB_PATH, init_db
 from app.db.repository import Repository
@@ -217,6 +218,7 @@ def create_app(
         return response
 
     app.include_router(api_router)
+    app.include_router(model_lifecycle_router)
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

@@ -8,6 +8,7 @@ import statistics
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from app.db.price_history_repo import compute_tts_bounds, record_single_price_change_conn
 from app.db.repo_base import _parse_json_dict, _parse_utc_iso
 from app.features.corruption import is_shared_item_group
 from app.ml.pareto_parse import make_bucket_key
@@ -27,8 +28,8 @@ def _linear_quantile(values: list[float], q: float) -> float:
 
 
 def _reprice_signature(
-    league: str | None, item_group: str | None, feats: dict[str, Any]
-) -> tuple[str, str, str, int, int, bool, tuple[tuple[str, float], ...]] | None:
+    league: str | None, item_group: str | None, feats: dict[str, Any], item_name: str | None = None
+) -> tuple[str, str, str, str, int, int, bool, tuple[tuple[str, float], ...]] | None:
     acct = feats.get("account_name")
     if not league or not item_group or not isinstance(acct, str) or not acct.strip():
         return None
@@ -41,8 +42,9 @@ def _reprice_signature(
         ))
         if isinstance(raw_mods, dict) else ()
     )
+    norm_name = str(item_name or feats.get("item_name") or "").strip().lower()
     return (
-        str(league).strip().lower(), str(item_group), acct.strip().lower(),
+        str(league).strip().lower(), str(item_group), norm_name, acct.strip().lower(),
         int(feats.get("granted_skill_level") or 0), int(feats.get("socket_count") or 0),
         bool(feats.get("corrupted", False)), mods,
     )
@@ -89,13 +91,13 @@ def _compute_p40_threshold_conn(
 
 
 def _detect_and_link_repriced_conn(
-    conn: sqlite3.Connection, search_id: str, now_iso: str, window_hours: float = 24.0
+    conn: sqlite3.Connection, search_id: str, now_iso: str, window_hours: float = 72.0
 ) -> set[str]:
-    """Link gone/removed rows to active re-listings sharing seller and exact item rolls."""
+    """Link gone/removed rows to active re-listings sharing item_name, seller, and rolls."""
     now_dt = _parse_utc_iso(now_iso) or datetime.now(timezone.utc)
     max_age_sec = max(0.0, float(window_hours)) * 3600.0
     gone_rows = conn.execute(
-        "SELECT listing_id, league, item_group, gone_at, price_exalt, features_json FROM listings "
+        "SELECT listing_id, league, item_group, item_name, gone_at, price_exalt, features_json FROM listings "
         "WHERE search_id = ? AND gone_at IS NOT NULL AND repriced_to_id IS NULL "
         "AND COALESCE(lifecycle_status, 'active') != 'repriced'",
         (search_id,),
@@ -109,7 +111,7 @@ def _detect_and_link_repriced_conn(
         gone_dt = _parse_utc_iso(r["gone_at"])
         if gone_dt is None or not (-300.0 <= (now_dt - gone_dt).total_seconds() <= max_age_sec):
             continue
-        sig = _reprice_signature(r["league"], r["item_group"], _parse_json_dict(r["features_json"]))
+        sig = _reprice_signature(r["league"], r["item_group"], _parse_json_dict(r["features_json"]), r["item_name"])
         if sig is None:
             continue
         px = float(r["price_exalt"]) if r["price_exalt"] is not None else None
@@ -125,14 +127,14 @@ def _detect_and_link_repriced_conn(
         clauses.append("(LOWER(league) = ? AND item_group = ?)")
         params.extend((lg_low, ig))
     active_rows = conn.execute(
-        "SELECT listing_id, league, item_group, price_exalt, features_json FROM listings "
+        "SELECT listing_id, league, item_group, item_name, price_exalt, features_json FROM listings "
         f"WHERE gone_at IS NULL AND ({' OR '.join(clauses)}) ORDER BY last_seen_at DESC",
         params,
     ).fetchall()
 
     by_sig: dict[tuple[Any, ...], list[tuple[str, float | None]]] = {}
     for ar in active_rows:
-        sig = _reprice_signature(ar["league"], ar["item_group"], _parse_json_dict(ar["features_json"]))
+        sig = _reprice_signature(ar["league"], ar["item_group"], _parse_json_dict(ar["features_json"]), ar["item_name"])
         if sig is not None:
             apx = float(ar["price_exalt"]) if ar["price_exalt"] is not None else None
             by_sig.setdefault(sig, []).append((str(ar["listing_id"]), apx))
@@ -170,7 +172,7 @@ def _compute_bucket_sales_velocity_conn(
     shared = is_shared_item_group(item_group) and bool(league)
     where_scope = "LOWER(league) = LOWER(?) AND item_group = ?" if shared else "search_id = ?"
     rows = conn.execute(
-        "SELECT listing_id, indexed_at, gone_at, price_exalt, fx_status, features_json "
+        "SELECT listing_id, indexed_at, gone_at, lifecycle_status, price_exalt, fx_status, features_json "
         f"FROM listings WHERE {where_scope} AND gone_at IS NOT NULL "
         "AND COALESCE(lifecycle_status, 'active') != 'repriced' "
         "AND (COALESCE(sold_confidence, 0.0) >= 0.55 OR estimated_sold = 1) "
@@ -195,11 +197,18 @@ def _compute_bucket_sales_velocity_conn(
             int(feats.get("granted_skill_level") or 0), int(feats.get("socket_count") or 0),
             bool(feats.get("corrupted", False)), encs,
         )
-        entry = agg.setdefault(bkey, {"sold_24h": 0, "tts": [], "prices": []})
+        entry = agg.setdefault(
+            bkey, {"sold_24h": 0, "verified_gone_24h": 0, "removed_fast_24h": 0, "tts": [], "prices": []}
+        )
         gone_dt = _parse_utc_iso(r["gone_at"])
         if gone_dt is not None:
             if -0.1 <= (ref_now - gone_dt).total_seconds() / 3600.0 <= 24.0:
                 entry["sold_24h"] += 1
+                lc_status = str(r["lifecycle_status"] or "")
+                if lc_status == "gone_verified":
+                    entry["verified_gone_24h"] += 1
+                elif lc_status == "removed_fast":
+                    entry["removed_fast_24h"] += 1
             idx_dt = _parse_utc_iso(r["indexed_at"])
             if idx_dt is not None and (tts_h := (gone_dt - idx_dt).total_seconds() / 3600.0) >= 0.0:
                 entry["tts"].append(tts_h)
@@ -210,6 +219,8 @@ def _compute_bucket_sales_velocity_conn(
     return {
         bk: {
             "sold_24h": int(d["sold_24h"]),
+            "verified_gone_24h": int(d["verified_gone_24h"]),
+            "removed_fast_24h": int(d["removed_fast_24h"]),
             "median_time_to_sell_hours": float(statistics.median(d["tts"])) if d["tts"] else None,
             "median_clearing_exalt": float(statistics.median(d["prices"])) if d["prices"] else None,
         }
@@ -270,7 +281,8 @@ class SoldLifecycleMixin:
                 if not lid:
                     continue
                 existing = conn.execute(
-                    "SELECT indexed_at, has_buyout_fee, price_exalt FROM listings WHERE search_id = ? AND listing_id = ?",
+                    "SELECT indexed_at, last_verified_at, has_buyout_fee, price_amount, price_currency, price_exalt "
+                    "FROM listings WHERE search_id = ? AND listing_id = ?",
                     (search_id, lid),
                 ).fetchone()
                 if existing is None:
@@ -293,6 +305,14 @@ class SoldLifecycleMixin:
                         "price_currency = COALESCE(?, price_currency) WHERE search_id = ? AND listing_id = ?",
                         (now_iso, now_iso, new_amt, new_cur, search_id, lid),
                     )
+                    if new_amt is not None or new_cur is not None:
+                        record_single_price_change_conn(
+                            conn, search_id, lid,
+                            existing["price_amount"], existing["price_currency"],
+                            new_amt if new_amt is not None else existing["price_amount"],
+                            new_cur if new_cur is not None else existing["price_currency"],
+                            None, now_iso, "verify_sold",
+                        )
                     high_conf_ids.discard(lid)
                     verified_present += 1
                 elif status == "gone":
@@ -304,9 +324,9 @@ class SoldLifecycleMixin:
                     est_sold = 1 if conf >= 0.55 else 0
                     conn.execute(
                         "UPDATE listings SET lifecycle_status = 'gone_verified', gone_at = COALESCE(gone_at, ?), "
-                        "gone_verified_at = ?, last_verified_at = ?, sold_confidence = ?, estimated_sold = ? "
+                        "gone_verified_at = ?, sold_confidence = ?, estimated_sold = ? "
                         "WHERE search_id = ? AND listing_id = ?",
-                        (now_iso, now_iso, now_iso, conf, est_sold, search_id, lid),
+                        (now_iso, now_iso, conf, est_sold, search_id, lid),
                     )
                     high_conf_ids.add(lid) if est_sold == 1 else high_conf_ids.discard(lid)
                     verified_gone += 1
@@ -320,14 +340,29 @@ class SoldLifecycleMixin:
             "repriced": len(repriced_ids),
         }
 
-    def detect_and_link_repriced(self, search_id: str, now_iso: str, window_hours: float = 24.0) -> int:
-        """Link gone/removed rows to active re-listings sharing seller and exact rolls."""
+    def detect_and_link_repriced(self, search_id: str, now_iso: str, window_hours: float = 72.0) -> int:
+        """Link gone/removed rows to active re-listings sharing item_name, seller, and rolls."""
         with self._lock, self._tx() as conn:
             return len(_detect_and_link_repriced_conn(conn, search_id, now_iso, window_hours=window_hours))
+
+    def compute_listing_tts_bounds(
+        self, search_id: str, listing_id: str
+    ) -> dict[str, float | None]:
+        """Return interval-censored TTS bounds (`tts_lower_hours`, `tts_upper_hours`)."""
+        with self._lock, self._tx() as conn:
+            row = conn.execute(
+                "SELECT indexed_at, last_verified_at, gone_at FROM listings "
+                "WHERE search_id = ? AND listing_id = ?",
+                (search_id, listing_id),
+            ).fetchone()
+        if row is None:
+            return {"tts_lower_hours": None, "tts_upper_hours": None}
+        lower, upper = compute_tts_bounds(row["indexed_at"], row["last_verified_at"], row["gone_at"])
+        return {"tts_lower_hours": lower, "tts_upper_hours": upper}
 
     def get_bucket_sales_velocity(
         self, search_id: str, league: str | None = None, item_group: str | None = None
     ) -> dict[str, dict[str, Any]]:
-        """Compute per-bucket sales velocity (`sold_24h`, median TTS, median clearing price)."""
+        """Compute per-bucket sales velocity (`sold_24h`, split verified/removed, median TTS/price)."""
         with self._lock, self._tx() as conn:
             return _compute_bucket_sales_velocity_conn(conn, search_id, league=league, item_group=item_group)

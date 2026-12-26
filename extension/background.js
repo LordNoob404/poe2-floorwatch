@@ -3,7 +3,7 @@
 
   const ext = typeof browser !== "undefined" ? browser : chrome;
   const bootstrapper = globalThis.FloorWatchBootstrapper;
-  const { extractTabSearchId } = globalThis.FloorWatchDomains;
+  const { extractTabSearchId, decodeGzipSearchId } = globalThis.FloorWatchDomains;
   const tabState = globalThis.FloorWatchTabState;
   const { tryFetchSearchIds, handleRefreshSoldIds } = globalThis.FloorWatchSearchClient;
   const soldVerifier = globalThis.FloorWatchSoldVerifier;
@@ -11,6 +11,28 @@
   const streamTap = globalThis.FloorWatchStreamTap;
   const logger = globalThis.FloorWatchLogger;
   const liveMonitor = globalThis.FloorWatchLiveMonitor;
+  const rl = globalThis.FloorWatchRateLimit;
+  const sharedPacer = rl && typeof rl.getSharedPacer === "function" ? rl.getSharedPacer() : null;
+  const gatherQueue = globalThis.FloorWatchGatherQueue
+    ? globalThis.FloorWatchGatherQueue.createGatherQueue({
+        pacer: sharedPacer,
+        activeBootstrapUrls: bootstrapper && bootstrapper.activeBootstrapUrls,
+        searchClient: globalThis.FloorWatchSearchClient,
+        logger,
+        storage: ext.storage && ext.storage.local ? ext.storage.local : null,
+        backendUrl: globalThis.FloorWatchConstants && globalThis.FloorWatchConstants.BACKEND_BASE_URL,
+      })
+    : null;
+  const periodicSweep = globalThis.FloorWatchPeriodicSweep
+    ? globalThis.FloorWatchPeriodicSweep.createPeriodicSweep({
+        queue: gatherQueue,
+        soldVerifier,
+        pacer: sharedPacer,
+        logger,
+        storage: ext.storage && ext.storage.local ? ext.storage.local : null,
+        backendUrl: globalThis.FloorWatchConstants && globalThis.FloorWatchConstants.BACKEND_BASE_URL,
+      })
+    : null;
 
   function broadcastProgress(progress) {
     try {
@@ -216,6 +238,63 @@
       }
       case "START_BOOTSTRAP":
         return handleStartBootstrap(message);
+      case "QUEUE_ADD_CURRENT": {
+        if (!gatherQueue) return { ok: false, error: "Gather queue unavailable." };
+        await tabState.loadCacheFromSession();
+        const sid = message.searchId || "";
+        let meta = (sid && tabState.searchCache.get(sid)) || (typeof message.tabId === "number" ? tabState.tabSearches.get(message.tabId) : null);
+        if (!meta && typeof message.tabId === "number") {
+          const resolved = await tabState.resolveTabState(message.tabId);
+          if (resolved && resolved.search) meta = resolved.search;
+        }
+        if (!meta || !meta.searchId) return { ok: false, error: "No active trade search found." };
+        const rawQueryId = (meta.urlSearchId && meta.urlSearchId.startsWith("H4sI")) ? meta.urlSearchId : meta.searchId;
+        const baseQuery = typeof decodeGzipSearchId === "function" ? await decodeGzipSearchId(rawQueryId) : null;
+        const item = gatherQueue.enqueue({
+          id: meta.searchId,
+          searchId: meta.searchId,
+          urlSearchId: meta.urlSearchId || "",
+          itemName: message.itemName || meta.inferredLabel || `${meta.league || "PoE2"} - ${meta.searchId}`,
+          league: meta.league || "",
+          origin: meta.origin || "https://www.pathofexile.com",
+          apiPrefix: meta.apiPrefix || "/api/trade2",
+          searchEndpointUrl: meta.searchEndpointUrl || "",
+          searchUrl: meta.searchUrl || "",
+          baseQuery,
+          priorExalt: message.priorExalt,
+          itemCap: message.itemCap,
+        });
+        return { ok: Boolean(item), item, queue: gatherQueue.getSnapshot() };
+      }
+      case "QUEUE_GET_STATE":
+        return {
+          ok: true,
+          queue: gatherQueue ? gatherQueue.getSnapshot() : { running: false, paused: false, items: [] },
+          sweep: periodicSweep ? periodicSweep.getSnapshot() : { enabled: false, intervalMinutes: 45 },
+        };
+      case "QUEUE_START": {
+        if (!gatherQueue) return { ok: false, error: "Gather queue unavailable." };
+        const snap = gatherQueue.getSnapshot();
+        const run = snap.paused ? gatherQueue.resume() : gatherQueue.start();
+        run.catch(() => {});
+        return { ok: true, queue: gatherQueue.getSnapshot() };
+      }
+      case "QUEUE_PAUSE":
+        if (!gatherQueue) return { ok: false, error: "Gather queue unavailable." };
+        gatherQueue.pause("user_paused");
+        return { ok: true, queue: gatherQueue.getSnapshot() };
+      case "QUEUE_REMOVE":
+        if (!gatherQueue) return { ok: false, error: "Gather queue unavailable." };
+        return { ok: gatherQueue.remove(message.id), queue: gatherQueue.getSnapshot() };
+      case "QUEUE_CLEAR_DONE":
+        if (!gatherQueue) return { ok: false, error: "Gather queue unavailable." };
+        return { ok: true, cleared: gatherQueue.clearCompleted(), queue: gatherQueue.getSnapshot() };
+      case "SWEEP_SET_CONFIG":
+        if (!periodicSweep) return { ok: false, error: "Periodic sweep unavailable." };
+        return {
+          ok: true,
+          sweep: await periodicSweep.configure({ enabled: message.enabled, intervalMinutes: message.intervalMinutes }),
+        };
       default:
         return { error: `Unknown message type: ${message.type}` };
     }
@@ -244,5 +323,7 @@
     liveMonitor.startAutoRefreshTimer((tab) => handleRefreshSoldIds({ tabId: tab.tabId, searchId: tab.searchId }), 60000);
   }
   if (logger) logger.loadFromStorage().catch(() => {});
+  if (gatherQueue) gatherQueue.load().catch(() => {});
+  if (periodicSweep) periodicSweep.load().catch(() => {});
   tabState.loadCacheFromSession().catch(() => {});
 })();

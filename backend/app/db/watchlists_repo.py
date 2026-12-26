@@ -267,6 +267,10 @@ class WatchlistsRepoMixin:
                 config.min_fit_score = float(patch.min_fit_score)
             if patch.focus_training_on_desired is not None:
                 config.focus_training_on_desired = bool(patch.focus_training_on_desired)
+            if patch.focus_mode is not None:
+                config.focus_mode = patch.focus_mode
+            if patch.min_confidence_score is not None:
+                config.min_confidence_score = float(patch.min_confidence_score)
             if patch.use_net_rune_price is not None:
                 config.use_net_rune_price = bool(patch.use_net_rune_price)
             if patch.min_exalt_per_10k_gold is not None:

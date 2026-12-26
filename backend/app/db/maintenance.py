@@ -136,12 +136,19 @@ def gc_orphan_model_artifacts(conn: sqlite3.Connection, models_dir: Path | str) 
         if item_group:
             keep_keys.add(_norm_path_key(model_artifact_path(mdir, pool_model_key(league, str(item_group), sid))))
 
+    keep_stems: set[str] = set()
+    for p_str in list(keep_keys):
+        p_obj = Path(p_str)
+        keep_stems.add(p_obj.stem.lower())
+
     removed = 0
     for pkl in mdir.glob("*.pkl"):
         if not pkl.is_file():
             continue
         try:
-            if _norm_path_key(pkl) not in keep_keys:
+            stem_lower = pkl.stem.lower()
+            base_stem = stem_lower.removesuffix(".prev").removesuffix(".challenger")
+            if _norm_path_key(pkl) not in keep_keys and base_stem not in keep_stems:
                 pkl.unlink()
                 removed += 1
         except OSError as exc:

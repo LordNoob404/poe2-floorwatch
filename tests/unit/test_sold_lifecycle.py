@@ -295,7 +295,7 @@ def test_detect_and_link_repriced_and_listings_repo_lifecycle(tmp_path: Path) ->
     _seed_listing(repo, "s1", "other_seller", now=now, price_exalt=100.0, account_name="SomeoneElse", gone_at=_iso(now - timedelta(hours=1)), mod_values={"life": 88.0, "es": 40.0})
     _seed_listing(repo, "s1", "diff_mod", now=now, price_exalt=100.0, account_name="FlipMaster", gone_at=_iso(now - timedelta(hours=1)), mod_values={"life": 89.0, "es": 40.0})
     _seed_listing(repo, "s1", "same_price", now=now, price_exalt=140.0, account_name="FlipMaster", gone_at=_iso(now - timedelta(hours=1)), mod_values={"life": 88.0, "es": 40.0})
-    _seed_listing(repo, "s1", "too_old", now=now, price_exalt=90.0, account_name="FlipMaster", gone_at=_iso(now - timedelta(hours=30)), mod_values={"life": 88.0, "es": 40.0})
+    _seed_listing(repo, "s1", "too_old", now=now, price_exalt=90.0, account_name="FlipMaster", gone_at=_iso(now - timedelta(hours=80)), mod_values={"life": 88.0, "es": 40.0})
 
     # Verify old_1 gone -> immediately linked to new_1 as repriced, so high_confidence_sold adjusts to 0
     res = repo.apply_verify_sold_results("s1", [{"listing_id": "old_1", "status": "gone"}], now_iso)

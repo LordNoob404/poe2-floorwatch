@@ -177,6 +177,7 @@ def find_pareto_floor(
     mod_weights: dict[str, float] | None = None,
     now: datetime | None = None,
     use_net_rune_price: bool = False,
+    focus_targets: set[str] | frozenset[str] | None = None,
 ) -> dict[str, Any]:
     """Find the lowest-priced comparable listing that dominates `candidate` within its structural bucket."""
     polarities = polarity_overrides or {}
@@ -243,6 +244,10 @@ def find_pareto_floor(
                 bucket_comps = fenced
 
     cand_mods = _build_cand_mods(candidate)
+    if focus_targets and cand_mods:
+        focused_mods = [h for h in cand_mods if h in focus_targets]
+        if focused_mods:
+            cand_mods = focused_mods
     if cand_mods:
         min_coverage = math.ceil(0.8 * len(cand_mods)) if (candidate.rarity == "rare" and len(cand_mods) >= 4) else len(cand_mods)
     else:

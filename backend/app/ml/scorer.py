@@ -11,7 +11,10 @@ from typing import Any, Literal
 
 from app.features.percentiles import compute_roll_percentiles, compute_weighted_roll_percentile
 from app.features.preferences import compute_player_fit
+from app.ml.attribution import compute_floor_attribution
+from app.ml.champion import PromotionDecision, commit_training_candidate
 from app.ml.cold_start import apply_cold_start_prior, resolve_market_prior_exalt
+from app.ml.confidence import compute_deal_score, compute_hit_confidence, evaluate_tier_gate
 from app.ml.pareto import find_pareto_floor, make_bucket_key
 from app.ml.quantile_model import (
     DEFAULT_MODELS_DIR,
@@ -46,10 +49,6 @@ def _compute_listing_age_hours(indexed_at: str | None, fallback_age: float | Non
     return None
 
 
-def _clip01(val: float) -> float:
-    return 0.0 if val < 0.0 else (1.0 if val > 1.0 else val)
-
-
 def _resolve_socketed_value(
     rune_valuer: Any, league: str, rune_names: list[str], fallback: float | None
 ) -> float | None:
@@ -73,6 +72,7 @@ class FloorScorer:
         self.rune_valuer = rune_valuer
         self.prior_lookup = prior_lookup
         self._bundles: dict[str, dict[str, Any] | None] = {}
+        self._last_promotions: dict[str, PromotionDecision] = {}
 
     def _get_bundle(self, search_id: str) -> dict[str, Any] | None:
         cached = self._bundles.get(search_id)
@@ -95,8 +95,16 @@ class FloorScorer:
         return None
 
     def evict(self, search_id: str) -> None:
-        """Evict cached model bundle for a deleted watchlist."""
+        """Evict cached model bundle for a deleted or rotated watchlist."""
         self._bundles.pop(search_id, None)
+
+    def invalidate_bundle(self, model_key: str) -> None:
+        """Alias for `evict` used by model lifecycle endpoints."""
+        self._bundles.pop(model_key, None)
+
+    def get_last_promotion(self, model_key: str) -> PromotionDecision | None:
+        """Return the latest Champion-vs-Challenger PromotionDecision for `model_key`."""
+        return self._last_promotions.get(model_key)
 
     def train(
         self,
@@ -105,6 +113,7 @@ class FloorScorer:
         config: WatchlistConfig,
         instant_buyout_only: bool = True,
         model_key: str | None = None,
+        force_promote: bool = False,
     ) -> ModelDiagnostics:
         effective_key = model_key or search_id
         diagnostics, bundle = train_quantile_model(
@@ -116,8 +125,27 @@ class FloorScorer:
             desired_prefs=config.desired_prefs,
             focus_training_on_desired=config.focus_training_on_desired,
             use_net_rune_price=config.use_net_rune_price,
+            write_artifact=False,
         )
-        self._bundles[effective_key] = bundle
+        if bundle is not None:
+            cand_diag = {
+                "sample_count": diagnostics.sample_count,
+                "cv_pinball_loss": diagnostics.cv_pinball_loss,
+                "cv_mdape": diagnostics.cv_mdape,
+                "cv_coverage": diagnostics.cv_coverage,
+                "cv_skill_score": diagnostics.cv_skill_score,
+                "trained_at": diagnostics.trained_at,
+            }
+            decision = commit_training_candidate(
+                self.models_dir, effective_key, bundle, cand_diag, force=force_promote
+            )
+            self._last_promotions[effective_key] = decision
+            if decision.promoted:
+                self._bundles[effective_key] = bundle
+            else:
+                self._bundles.pop(effective_key, None)
+        else:
+            self._bundles[effective_key] = None
         return diagnostics
 
     def score(
@@ -164,6 +192,12 @@ class FloorScorer:
             "desired_roll_top_pct": desired_top_pct,
             "meets_desired_mins": meets_mins,
         }
+        focus_targets = (
+            frozenset(p.target for p in config.desired_prefs if p.target)
+            if (config.focus_mode == "only_desired" and config.desired_prefs)
+            else None
+        )
+        focus_mode_active = bool(focus_targets)
         bucket_key = make_bucket_key(
             extracted.granted_skill_level,
             extracted.socket_count,
@@ -175,6 +209,7 @@ class FloorScorer:
                 extracted,
                 active_listings,
                 polarity_overrides=config.polarity_overrides,
+                focus_targets=focus_targets,
             )
             bundle = self._get_bundle(effective_key)
             mode: Literal["dual", "pareto_only"] = "dual" if bundle is not None else "pareto_only"
@@ -189,6 +224,7 @@ class FloorScorer:
                         if bundle is not None
                         else None
                     ),
+                    focus_targets=focus_targets,
                 )
                 if mod_weights
                 else None
@@ -215,10 +251,21 @@ class FloorScorer:
             "socket_count": extracted.socket_count, "quality": extracted.quality,
             "ilvl": extracted.ilvl, "granted_skill_level": extracted.granted_skill_level,
             "rune_mods": list(extracted.rune_mod_labels), "account_name": extracted.account_name,
+            "focus_mode_active": focus_mode_active,
             **v2_fields,
         }
         if fx_status != "ok" or listed_exalt is None:
-            return ScoredHit(tier=0, bucket_key=bucket_key, **base_hit)
+            conf_s, conf_b, conf_r = compute_hit_confidence(
+                mode=mode, bundle=bundle, bucket_key=bucket_key, bucket_fallback=False,
+                bucket_sigma=None, pareto_floor=None, model_floor=None, comp_count=0,
+                pareto_soft=False, new_market_high_roll=False, active_count=len(active_listings),
+                fx_status=fx_status, listing_age_hours=listing_age_hours,
+                identified=extracted.identified, focus_mode_active=focus_mode_active,
+            )
+            return ScoredHit(
+                tier=0, bucket_key=bucket_key, confidence_score=conf_s,
+                confidence_band=conf_b, confidence_reasons=conf_r, **base_hit,
+            )
 
         use_net = bool(config.use_net_rune_price)
         eval_price = net_px if (use_net and net_px is not None and net_px > 0.0) else listed_exalt
@@ -229,6 +276,7 @@ class FloorScorer:
             instant_buyout_only=instant_buyout_only,
             mod_weights=mod_weights,
             use_net_rune_price=use_net,
+            focus_targets=focus_targets,
         )
         pareto_floor: float | None = pareto["pareto_floor_exalt"]
         if bundle is not None:
@@ -252,11 +300,7 @@ class FloorScorer:
                 effective_floor, mode=mode, n_active=len(active_listings), prior_exalt=prior_ex
             )
 
-        discount_pct: float | None = None
-        abs_savings_exalt: float | None = None
         snr_sigma: float | None = None
-        tier = 0
-
         sigma_for_snr = bucket_sigma if bucket_sigma is not None else (bundle.get("oof_sigma") if bundle is not None else None)
         if (
             effective_floor is not None
@@ -267,117 +311,45 @@ class FloorScorer:
         ):
             snr_sigma = math.log(effective_floor / eval_price) / float(sigma_for_snr)
 
-        if effective_floor is not None and effective_floor > 0.0:
-            abs_savings_exalt = effective_floor - eval_price
-            discount_pct = abs_savings_exalt / effective_floor
-            t = config.tiers
-
-            is_t3 = (
-                discount_pct >= t.t3_discount_pct and abs_savings_exalt >= t.t3_abs_savings_exalt
-            ) or (
-                roll_top_pct is not None
-                and roll_top_pct <= t.t3_roll_top_pct
-                and discount_pct >= t.t3_roll_discount_pct
-                and abs_savings_exalt >= t.t3_roll_abs_savings_exalt
-            )
-            is_t2 = (
-                discount_pct >= t.t2_discount_pct and abs_savings_exalt >= t.t2_abs_savings_exalt
-            ) or (
-                roll_top_pct is not None
-                and roll_top_pct <= t.t2_roll_top_pct
-                and discount_pct >= t.t2_roll_discount_pct
-                and abs_savings_exalt >= t.t2_roll_abs_savings_exalt
-            )
-            is_t1 = discount_pct >= t.t1_discount_pct and abs_savings_exalt >= t.t1_abs_savings_exalt
-
-            if is_t3:
-                tier = 3
-            elif is_t2:
-                tier = 2
-            elif is_t1:
-                tier = 1
-
-            # Hard minimum savings gate.
-            if abs_savings_exalt < config.min_savings_exalt:
-                tier = 0
-
-            # SNR noise guard for unanchored or noisy-bucket dual-mode alerts.
-            pareto_anchored = (
-                pareto_floor is not None
-                and not pareto.get("pareto_soft", False)
-                and len(pareto["comparable_ids"]) >= 2
-                and (model_floor is None or pareto_floor <= model_floor * 1.5)
-            )
-            if (
-                mode == "dual"
-                and config.min_snr_sigma > 0.0
-                and snr_sigma is not None
-                and snr_sigma < config.min_snr_sigma
-                and not pareto_anchored
-            ):
-                if bucket_sigma is not None and bucket_sigma >= 1.5 and snr_sigma < 1.0:
-                    tier = 0
-                elif tier > 1:
-                    tier = 1
-
-            # High-variance baseline fallback guard: without GBDT or strict Pareto anchor, demand stronger SNR for T2/T3.
-            if (
-                mode == "dual"
-                and not pareto_anchored
-                and bundle is not None
-                and not bundle.get("use_gbdt", True)
-                and sigma_for_snr is not None
-                and float(sigma_for_snr) >= 1.0
-                and (snr_sigma is None or snr_sigma < max(2.5, config.min_snr_sigma))
-                and tier > 1
-            ):
-                tier = 1
-
-            # Lone-comparable guard in pareto_only mode: never fire Tier 2/3 off a single listing.
-            if mode == "pareto_only" and len(pareto["comparable_ids"]) < 2 and tier > 1:
-                tier = 1
-
-            # Layer B alert gating (never alters market floors).
-            if config.alert_gate_mode == "require_desired_mins" and meets_mins is False:
-                tier = 0
-            elif config.alert_gate_mode == "fit_and_deal" and (
-                meets_mins is False or (fit_score is not None and fit_score < config.min_fit_score)
-            ):
-                tier = 0
-
-        expected_profit_exalt = (model_median - eval_price) if model_median is not None else None
+        conf_score, conf_band, conf_reasons = compute_hit_confidence(
+            mode=mode, bundle=bundle, bucket_key=pareto["bucket_key"],
+            bucket_fallback=bool(pareto["bucket_fallback"]), bucket_sigma=bucket_sigma,
+            pareto_floor=pareto_floor, model_floor=model_floor,
+            comp_count=len(pareto["comparable_ids"]),
+            pareto_soft=bool(pareto.get("pareto_soft", False)),
+            new_market_high_roll=bool(pareto["new_market_high_roll"]),
+            active_count=len(active_listings), fx_status=fx_status,
+            listing_age_hours=listing_age_hours, identified=extracted.identified,
+            focus_mode_active=focus_mode_active,
+        )
+        raw_savings = (effective_floor - eval_price) if (effective_floor is not None and effective_floor > 0.0) else None
         exalt_per_10k_gold = (
-            (abs_savings_exalt / (fee_gold / 10000.0))
-            if abs_savings_exalt is not None and fee_gold is not None and fee_gold > 0
+            (raw_savings / (fee_gold / 10000.0))
+            if raw_savings is not None and fee_gold is not None and fee_gold > 0
             else None
         )
-        # Gold-fee efficiency gate (only applies when fee_gold > 0).
-        if config.min_exalt_per_10k_gold > 0.0 and exalt_per_10k_gold is not None and exalt_per_10k_gold < config.min_exalt_per_10k_gold:
-            tier = 0
-
-        deal_score: float | None = None
-        if effective_floor is not None and eval_price > 0.0:
-            disc = discount_pct or 0.0
-            if disc <= 0.0 or (abs_savings_exalt is not None and abs_savings_exalt <= 0.0):
-                deal_score = 0.0
-            else:
-                s_disc = _clip01(disc / 0.50) * 40.0
-                s_snr = _clip01((snr_sigma or 0.0) / 3.0) * 25.0
-                s_liq = (1.0 - _clip01(spread_ratio if spread_ratio is not None else 0.2)) * 15.0
-                roll_for_score = (
-                    weighted_roll_top_pct
-                    if weighted_roll_top_pct is not None
-                    else roll_top_pct
-                )
-                s_roll = (
-                    _clip01(1.0 - (roll_for_score / 100.0)) * 20.0
-                    if roll_for_score is not None
-                    else 0.0
-                )
-                deal_score = round(min(100.0, max(0.0, s_disc + s_snr + s_liq + s_roll)), 1)
-                if listing_age_hours is not None and listing_age_hours > 24.0 and deal_score > 0.0:
-                    freshness = max(0.35, 1.0 - 0.15 * math.log2(listing_age_hours / 24.0))
-                    deal_score = round(deal_score * freshness, 1)
+        tier, discount_pct, abs_savings_exalt = evaluate_tier_gate(
+            effective_floor=effective_floor, eval_price=eval_price, roll_top_pct=roll_top_pct,
+            config=config, mode=mode, pareto_floor=pareto_floor, model_floor=model_floor,
+            pareto_soft=bool(pareto.get("pareto_soft", False)),
+            comp_count=len(pareto["comparable_ids"]), bundle=bundle,
+            bucket_sigma=bucket_sigma, sigma_for_snr=sigma_for_snr, snr_sigma=snr_sigma,
+            fit_score=fit_score, meets_mins=meets_mins,
+            exalt_per_10k_gold=exalt_per_10k_gold, confidence_score=conf_score,
+        )
+        expected_profit_exalt = (model_median - eval_price) if model_median is not None else None
+        floor_attr = (
+            compute_floor_attribution(bundle, extracted, model_floor, socketed_value_exalt=sock_val)
+            if (bundle is not None and model_floor is not None)
+            else None
+        )
+        deal_score = compute_deal_score(
+            effective_floor=effective_floor, eval_price=eval_price,
+            discount_pct=discount_pct, abs_savings_exalt=abs_savings_exalt,
+            snr_sigma=snr_sigma, spread_ratio=spread_ratio,
+            weighted_roll_top_pct=weighted_roll_top_pct, roll_top_pct=roll_top_pct,
+            listing_age_hours=listing_age_hours,
+        )
 
         # Safety cap: unidentified uniques lack roll info and must never fire deal alerts.
         if not extracted.identified:
@@ -395,5 +367,7 @@ class FloorScorer:
             pareto_soft=bool(pareto.get("pareto_soft", False)),
             pareto_outlier_trimmed=bool(pareto.get("pareto_outlier_trimmed", False)),
             snr_sigma=snr_sigma, new_market_high_roll=pareto["new_market_high_roll"],
-            comparable_ids=pareto["comparable_ids"], **base_hit,
+            comparable_ids=pareto["comparable_ids"],
+            confidence_score=conf_score, confidence_band=conf_band,
+            confidence_reasons=conf_reasons, floor_attribution=floor_attr, **base_hit,
         )
