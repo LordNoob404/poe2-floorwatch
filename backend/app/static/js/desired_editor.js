@@ -13,6 +13,7 @@ const GATE_MODE_TIP = "market_only: alert on objective deals alone. fit_and_deal
 const FOCUS_TIP = "Opt-in: gently up-weights training loss 1.5x on listings matching your desired mods so the model is sharper there without biasing price.";
 const FOCUS_ONLY_TIP = "Dominant-Stat Focus Mode: restricts Pareto comparables and roll percentiles strictly to your pinned stats (ideal for single-stat uniques like Threaded Light).";
 const NET_RUNE_TIP = "Subtracts 80% of socketed rune/soul-core market value from listing price before training and comparison for fairer item-only valuations.";
+const RARE_POOL_TIP = "Pool rare items of the same equipment slot (e.g. Ring, Boots, Wand) across searches using dense composite stats (Res, Life+ES, DPS, Open Affixes).";
 
 export function makeInfoTip(text, extraCls) {
   const tip = el("span", "info-tip" + (extraCls ? " " + extraCls : ""), "?");
@@ -144,6 +145,12 @@ export function buildDesiredEditor(wl, onUpdated) {
     makeCheckbox("Use net rune price", cfg.use_net_rune_price, NET_RUNE_TIP, (c, i) =>
       applyPatch({ use_net_rune_price: c }, i, c ? "Net rune pricing enabled" : "Net rune pricing disabled")),
   );
+  if (!wl.item_group || !String(wl.item_group).startsWith("unique:")) {
+    checkRow.appendChild(
+      makeCheckbox("Pool rares by item slot", cfg.pool_rare_by_slot, RARE_POOL_TIP, (c, i) =>
+        applyPatch({ pool_rare_by_slot: c }, i, c ? "Rare slot-level pooling enabled" : "Rare slot-level pooling disabled"))
+    );
+  }
   box.appendChild(checkRow);
 
   if (prefs.length === 0) {

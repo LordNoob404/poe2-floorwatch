@@ -110,7 +110,10 @@ async def bootstrap_watchlist(req: BootstrapRequest, request: Request) -> Bootst
     quarantined = 0
     rune_valuer = getattr(request.app.state, "rune_valuer", None)
     for entry, extracted in _extract_valid_deduped(extractor, req.items):
-        ig, disp = compute_item_group(extracted.item_name, extracted.base_type, extracted.rarity, extracted.identified, req.search_id)
+        ig, disp = compute_item_group(
+            extracted.item_name, extracted.base_type, extracted.rarity, extracted.identified,
+            req.search_id, pool_rare_by_slot=wl.config.pool_rare_by_slot, local_stats=extracted.local_stats,
+        )
         price_exalt, fx_status = fx.normalize(req.league, extracted.price_amount, extracted.price_currency)
         sock_val, net_px = apply_listing_rune_prices(extracted, rune_valuer, req.league, price_exalt)
         if fx_status == "quarantined":
@@ -203,7 +206,7 @@ async def patch_watchlist_config(
     updated = request.app.state.repo.update_watchlist_config(search_id, patch)
     if updated is None:
         raise _watchlist_not_found_exc(search_id)
-    if patch.instant_buyout_only is not None:
+    if patch.instant_buyout_only is not None or patch.pool_rare_by_slot is not None:
         _get_active_cache(request.app).pop(search_id, None)
     return updated
 

@@ -24,6 +24,7 @@ from app.features.markup import (
     _to_float,
     _to_utc_datetime,
 )
+from app.features.rare_slots import compute_rare_composites
 from app.features.sockets import extract_socket_info
 from app.schemas import ExtractedItem
 
@@ -296,6 +297,10 @@ class PoE2FeatureExtractor:
             else:
                 _extract_str_bucket(acc, bucket, hash_entries, lines, bucket_mods, bounds_map)
 
+        local_stats = {k: float(v) for k in _LOCAL_STAT_KEYS if (v := _to_float(extended.get(k))) is not None and v > 0.0}
+        base_pseudo = _compute_pseudo_stats(acc.pseudo_hashes, acc.mod_values, acc.mod_labels)
+        pseudo_stats = compute_rare_composites(local_stats, base_pseudo, acc.mod_values, acc.mod_labels)
+
         return ExtractedItem(
             listing_id=str(entry.get("id", "")),
             item_name=item_name,
@@ -327,7 +332,7 @@ class PoE2FeatureExtractor:
             filled_socket_count=sock_info["filled_socket_count"],
             socketed_rune_names=sock_info["socketed_rune_names"],
             socketed_gem_details=sock_info["socketed_gem_details"],
-            local_stats={k: float(v) for k in _LOCAL_STAT_KEYS if (v := _to_float(extended.get(k))) is not None and v > 0.0},
+            local_stats=local_stats,
             affix_counts=acc.affix_counts,
-            pseudo_stats=_compute_pseudo_stats(acc.pseudo_hashes, acc.mod_values, acc.mod_labels),
+            pseudo_stats=pseudo_stats,
         )

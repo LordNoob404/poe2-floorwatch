@@ -6,6 +6,7 @@ import math
 from typing import Mapping
 
 from app.features.direct_url import build_broad_seller_url, build_direct_trade_url
+from app.features.rare_slots import classify_item_slot, is_rare_slot_group
 
 __all__ = [
     "build_broad_seller_url",
@@ -101,6 +102,8 @@ def compute_item_group(
     rarity: str | None,
     identified: bool,
     search_id: str,
+    pool_rare_by_slot: bool = False,
+    local_stats: Mapping[str, float] | None = None,
 ) -> tuple[str, str]:
     """Return `(item_group_key, display_name)` for pooling across searches."""
     rarity_low = (rarity or "").strip().lower()
@@ -111,13 +114,18 @@ def compute_item_group(
         bt = (base_type or cleaned_name or "unknown").strip()
         return (f"unid:{bt.lower()}", f"Unidentified {bt}")
 
+    if rarity_low == "rare" and pool_rare_by_slot:
+        slot = classify_item_slot(base_type, local_stats=local_stats, item_name=item_name)
+        if slot:
+            return (f"rare_slot:{slot}", f"Rare {slot.replace('_', ' ').title()}")
+
     bt = (base_type or item_name or search_id).strip()
     return (f"search:{search_id}", bt)
 
 
 def is_shared_item_group(item_group: str | None) -> bool:
     """True when listings can safely pool across multiple trade searches."""
-    return bool(item_group and item_group.startswith("unique:"))
+    return bool(item_group and (item_group.startswith("unique:") or is_rare_slot_group(item_group)))
 
 
 def pool_model_key(league: str, item_group: str | None, search_id: str) -> str:

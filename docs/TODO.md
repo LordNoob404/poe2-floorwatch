@@ -48,7 +48,7 @@ Ordered from highest priority (`P0`) to lowest priority (`P4`). All root-cause n
 
 ## P3 — Scale, Multi-League & Convenience Polish
 
-- [ ] **23. Rare-Item Sparsity & Slot-Level Composite Pooling** ([notes](STUDY_NOTES.md#p3-rare-slot-pooling))
+- [x] **23. Rare-Item Sparsity & Slot-Level Composite Pooling** ([notes](STUDY_NOTES.md#p3-rare-slot-pooling))
 - [x] **24. Persistent Master Mute / Settings Table & Discord Webhook Retry** ([notes](STUDY_NOTES.md#p3-persistent-settings-webhook))
 - [x] **25. Multi-League Isolation in Feed & FX Refresh** ([notes](STUDY_NOTES.md#p3-multi-league))
 - [x] **26. `poe.ninja` Item Picker / Watchlist Launcher (Dashboard)** ([notes](STUDY_NOTES.md#p3-item-picker))

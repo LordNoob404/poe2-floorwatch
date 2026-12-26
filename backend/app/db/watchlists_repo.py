@@ -17,6 +17,7 @@ from app.db.repo_base import (
 from app.db.sold_repo import _compute_bucket_sales_velocity_conn
 from app.features.corruption import is_shared_item_group
 from app.features.query_decoder import decode_search_query
+from app.features.rare_slots import sync_rare_slot_group_conn
 from app.schemas import (
     ModelDiagnostics,
     WatchlistConfig,
@@ -273,6 +274,8 @@ class WatchlistsRepoMixin:
                 config.min_confidence_score = float(patch.min_confidence_score)
             if patch.use_net_rune_price is not None:
                 config.use_net_rune_price = bool(patch.use_net_rune_price)
+            if patch.pool_rare_by_slot is not None:
+                config.pool_rare_by_slot = bool(patch.pool_rare_by_slot)
             if patch.min_exalt_per_10k_gold is not None:
                 config.min_exalt_per_10k_gold = float(patch.min_exalt_per_10k_gold)
 
@@ -294,6 +297,8 @@ class WatchlistsRepoMixin:
                 """,
                 (new_label, new_buyout, config.model_dump_json(), search_id),
             )
+            if patch.pool_rare_by_slot is not None:
+                sync_rare_slot_group_conn(conn, search_id, bool(patch.pool_rare_by_slot))
             row = conn.execute(f"{_WATCHLIST_SELECT} WHERE w.search_id = ?", (search_id,)).fetchone()
             if row is None:
                 return None

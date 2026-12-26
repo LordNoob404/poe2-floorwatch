@@ -25,7 +25,10 @@ from app.schemas import ExtractedItem
 _DRAWBACK_KEYWORDS: tuple[str, ...] = ("reduced", "less", "slower", "damage taken", "cost", "penalty", "minus")
 _LOCAL_STAT_KEYS: tuple[str, ...] = ("dps", "pdps", "edps", "ar", "ev", "es", "aps", "crit")
 _AFFIX_KEYS: tuple[str, ...] = ("open_prefixes", "open_suffixes")
-_PSEUDO_KEYS: tuple[str, ...] = ("total_ele_res", "total_all_res", "total_attributes")
+_PSEUDO_KEYS: tuple[str, ...] = (
+    "total_ele_res", "total_all_res", "total_attributes",
+    "effective_life_es", "total_life", "move_speed", "defense_total",
+)
 _SPECIAL_MOD_KEYS: tuple[str, ...] = (
     "sanctified", "twice_corrupted", "mutated",
     "corrupted_implicit", "fractured", "desecrated",
@@ -236,15 +239,20 @@ def compute_feature_schema_and_weights(
 ) -> dict[str, Any]:
     """Build design matrix `X`, sample weights, hierarchical baselines, and safe `monotonic_cst`."""
     n_samples = len(clean_rows)
-    stat_hash_set: set[str] = set()
+    stat_hash_counts: Counter[str] = Counter()
+    rare_count = 0
     mod_labels_map: dict[str, str] = {}
     enc_counter: Counter[str] = Counter()
     active_extra_set: set[str] = set()
     seller_bucket_counts: Counter[tuple[str, str]] = Counter()
 
     for feats, _, _, bkey, _, _, account_name in clean_rows:
+        if str(feats.get("rarity") or "").lower() == "rare":
+            rare_count += 1
         if isinstance((mvals := feats.get("mod_values")), dict):
-            stat_hash_set.update(str(h) for h, v in mvals.items() if isinstance(v, (int, float)) and not isinstance(v, bool))
+            stat_hash_counts.update(
+                str(h) for h, v in mvals.items() if isinstance(v, (int, float)) and not isinstance(v, bool)
+            )
         if isinstance((mlabels := feats.get("mod_labels")), dict):
             for h, lbl in mlabels.items():
                 sh = str(h)
@@ -261,7 +269,12 @@ def compute_feature_schema_and_weights(
         if account_name:
             seller_bucket_counts[(bkey, account_name)] += 1
 
-    stat_hashes = sorted(stat_hash_set)
+    if rare_count >= max(1, n_samples // 2) and len(stat_hash_counts) > 12:
+        min_rare_support = max(3, int(0.05 * n_samples))
+        pruned = sorted(h for h, cnt in stat_hash_counts.items() if cnt >= min_rare_support)
+        stat_hashes = pruned if pruned else sorted(stat_hash_counts)
+    else:
+        stat_hashes = sorted(stat_hash_counts)
     min_enc_count = max(3, int(0.02 * n_samples))
     frequent_enchants = sorted(h for h, cnt in enc_counter.items() if cnt >= min_enc_count)
     extra_feature_keys = [k for k in _ALL_EXTRA_KEYS if k in active_extra_set]

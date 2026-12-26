@@ -70,6 +70,7 @@ class WatchlistConfig(BaseModel):
     focus_mode: Literal["normal", "only_desired"] = "normal"
     min_confidence_score: float = Field(default=0.0, ge=0.0, le=100.0)
     use_net_rune_price: bool = False
+    pool_rare_by_slot: bool = False
     min_exalt_per_10k_gold: float = Field(default=0.0, ge=0.0)
 
 
@@ -317,6 +318,7 @@ class WatchlistConfigPatch(BaseModel):
     focus_mode: Literal["normal", "only_desired"] | None = None
     min_confidence_score: float | None = Field(default=None, ge=0.0, le=100.0)
     use_net_rune_price: bool | None = None
+    pool_rare_by_slot: bool | None = None
     min_exalt_per_10k_gold: float | None = Field(default=None, ge=0.0)
 
 
