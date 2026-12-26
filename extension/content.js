@@ -127,8 +127,26 @@
     if (hit.abs_savings_exalt != null) {
       lines.push(`Savings: ${formatNumber(hit.abs_savings_exalt)} ex`);
     }
+    if (typeof hit.deal_score === "number" && Number.isFinite(hit.deal_score)) {
+      lines.push(`Deal Score: ${formatNumber(hit.deal_score, 0)}/100`);
+    }
+    if (typeof hit.expected_profit_exalt === "number" && Number.isFinite(hit.expected_profit_exalt)) {
+      lines.push(`Expected Profit (P50): ${formatNumber(hit.expected_profit_exalt)} ex`);
+    }
+    if (typeof hit.fee_gold === "number" && Number.isFinite(hit.fee_gold)) {
+      let feeLine = `Gold Fee: ${hit.fee_gold.toLocaleString()}`;
+      if (typeof hit.exalt_per_10k_gold === "number" && Number.isFinite(hit.exalt_per_10k_gold)) {
+        feeLine += ` | Ex/10k Gold: ${formatNumber(hit.exalt_per_10k_gold)}`;
+      }
+      lines.push(feeLine);
+    } else if (typeof hit.exalt_per_10k_gold === "number" && Number.isFinite(hit.exalt_per_10k_gold)) {
+      lines.push(`Ex/10k Gold: ${formatNumber(hit.exalt_per_10k_gold)}`);
+    }
     if (hit.roll_top_pct != null) {
       lines.push(`Roll Rank: Top ${formatNumber(hit.roll_top_pct)}%`);
+    }
+    if (typeof hit.weighted_roll_top_pct === "number" && Number.isFinite(hit.weighted_roll_top_pct)) {
+      lines.push(`Weighted Roll: Top ${formatNumber(hit.weighted_roll_top_pct)}%`);
     }
     if (hit.fx_status && hit.fx_status !== "ok") {
       lines.push(`FX Status: ${hit.fx_status}`);
@@ -164,13 +182,8 @@
     }
   }
 
-  function applyBadge(hit) {
-    if (!hit || typeof hit.listing_id !== "string" || !hit.listing_id) {
-      return false;
-    }
-
-    const row = document.querySelector(`[data-id="${escapeId(hit.listing_id)}"]`);
-    if (!row) {
+  function applyBadgeToRow(row, hit) {
+    if (!row || !hit || typeof hit.listing_id !== "string" || !hit.listing_id) {
       return false;
     }
 
@@ -205,6 +218,18 @@
     return true;
   }
 
+  function applyBadge(hit) {
+    if (!hit || typeof hit.listing_id !== "string" || !hit.listing_id) {
+      return false;
+    }
+
+    const row = document.querySelector(`[data-id="${escapeId(hit.listing_id)}"]`);
+    if (!row) {
+      return false;
+    }
+    return applyBadgeToRow(row, hit);
+  }
+
   function scheduleReapply() {
     if (rafPending || cachedHits.size === 0) {
       return;
@@ -216,8 +241,12 @@
         return;
       }
       ensureStyles();
-      for (const hit of cachedHits.values()) {
-        applyBadge(hit);
+      const rows = document.querySelectorAll("[data-id]");
+      for (const row of rows) {
+        const hit = cachedHits.get(row.dataset.id);
+        if (hit) {
+          applyBadgeToRow(row, hit);
+        }
       }
     };
     if (typeof requestAnimationFrame === "function") {

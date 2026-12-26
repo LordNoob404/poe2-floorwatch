@@ -6,9 +6,14 @@ import json
 import math
 from typing import Any, Literal
 
+import numpy as np
 from scipy.stats import chi2
 
 from app.schemas import ExtractedItem, ModRollSummary
+
+_MAX_DP_MODS = 8
+_MAX_DP_SPAN = 500
+_MAX_DP_PMF_LEN = 50000
 
 
 def _extract_features_dict(listing: dict[str, Any]) -> dict[str, Any]:
@@ -36,6 +41,134 @@ def _clip_prob(p: float) -> float:
     if p > 1.0:
         return 1.0
     return p
+
+
+def _exact_discrete_tail_pct(
+    items: list[tuple[float, float, float, str, float]],
+) -> float | None:
+    """Compute exact discrete upper-tail probability (%) via 1D NumPy PMF convolution.
+
+    Each tuple is `(v, a, b, polarity, weight)`. Returns `None` when any item is
+    non-integer, out of span limits, or the convolved PMF exceeds `_MAX_DP_PMF_LEN`.
+    """
+    if not (1 <= len(items) <= _MAX_DP_MODS):
+        return None
+
+    pmf = np.array([1.0], dtype=np.float64)
+    cand_score = 0
+    has_positive_weight = False
+
+    for v, a, b, polarity, weight in items:
+        if abs(a - round(a)) >= 1e-6 or abs(b - round(b)) >= 1e-6:
+            return None
+        a_i = int(round(a))
+        b_i = int(round(b))
+        if a_i > b_i:
+            a_i, b_i = b_i, a_i
+        span = b_i - a_i
+        if not (1 <= span <= _MAX_DP_SPAN):
+            return None
+
+        w = float(weight)
+        if not math.isfinite(w) or w < 0.0:
+            w = 0.0
+        if w > 0.0:
+            has_positive_weight = True
+        else:
+            continue
+
+        n_vals = span + 1
+        raw_rank = int(round(v - a_i)) if polarity == "lower" else int(round(b_i - v))
+        rank = max(0, min(n_vals - 1, raw_rank))
+
+        ks = np.arange(n_vals, dtype=np.float64)
+        scores = np.rint(-100.0 * w * np.log((ks + 1.0) / float(n_vals))).astype(np.int64)
+        scores = np.maximum(scores, 0)
+
+        cand_score += int(scores[rank])
+        mod_pmf = np.bincount(scores).astype(np.float64) / float(n_vals)
+        if len(pmf) + len(mod_pmf) - 1 > _MAX_DP_PMF_LEN:
+            return None
+        pmf = np.convolve(pmf, mod_pmf)
+
+    if not has_positive_weight:
+        return None
+    if cand_score >= len(pmf):
+        return 0.0
+    return float(np.clip(np.sum(pmf[cand_score:]) * 100.0, 0.0, 100.0))
+
+
+def _mid_p_fisher_pct(
+    items: list[tuple[float, float, float, str, float]],
+) -> float | None:
+    """Mid-p Fisher chi2_2k fallback (with Satterthwaite scaling for non-unit weights)."""
+    if not items:
+        return None
+    ws: list[float] = []
+    log_ps: list[float] = []
+    for v, a, b, polarity, weight in items:
+        w = float(weight)
+        if not math.isfinite(w) or w <= 0.0:
+            continue
+        if a > b:
+            a, b = b, a
+        if b <= a:
+            continue
+        raw = (v - a + 0.5) / (b - a + 1.0) if polarity == "lower" else (b - v + 0.5) / (b - a + 1.0)
+        p_mid = _clip_prob(raw)
+        ws.append(w)
+        log_ps.append(math.log(p_mid))
+    if not ws:
+        return None
+    w_sum = sum(ws)
+    w_sq_sum = sum(w * w for w in ws)
+    if w_sum <= 0.0 or w_sq_sum <= 0.0:
+        return None
+    scale = w_sq_sum / w_sum
+    df = 2.0 * (w_sum * w_sum) / w_sq_sum
+    stat = (-2.0 * sum(w * lp for w, lp in zip(ws, log_ps))) / scale
+    return float(chi2.sf(stat, df=df) * 100.0)
+
+
+def compute_weighted_roll_percentile(
+    extracted: ExtractedItem,
+    mod_weights: dict[str, float] | None,
+    polarity_overrides: dict[str, Literal["higher", "lower"]] | None = None,
+) -> float | None:
+    """Compute value-weighted joint roll upper-tail percentile (%) using Spearman mod weights."""
+    if not mod_weights:
+        return None
+    polarities = polarity_overrides or {}
+    explicit_hashes = extracted.explicit_stat_hashes or list(extracted.mod_values.keys())
+
+    dp_items: list[tuple[float, float, float, str, float]] = []
+    for h in explicit_hashes:
+        if h not in extracted.mod_values:
+            continue
+        raw_bounds = extracted.mod_bounds.get(h)
+        if raw_bounds is None or len(raw_bounds) != 2:
+            continue
+        a = float(raw_bounds[0])
+        b = float(raw_bounds[1])
+        if a > b:
+            a, b = b, a
+        if b <= a:
+            continue
+        v = float(extracted.mod_values[h])
+        polarity = polarities.get(h, "higher")
+        raw_w = mod_weights.get(h, 1.0)
+        w = float(raw_w) if isinstance(raw_w, (int, float)) and not isinstance(raw_w, bool) else 1.0
+        dp_items.append((v, a, b, polarity, w))
+
+    if not dp_items:
+        return None
+    if not any(math.isfinite(it[4]) and it[4] > 0.0 for it in dp_items):
+        return None
+
+    exact_pct = _exact_discrete_tail_pct(dp_items)
+    if exact_pct is not None:
+        return exact_pct
+    return _mid_p_fisher_pct(dp_items)
 
 
 def compute_roll_percentiles(
@@ -79,7 +212,7 @@ def compute_roll_percentiles(
                 if isinstance(val, (int, float)) and not isinstance(val, bool):
                     pool_by_hash.setdefault(h, []).append(float(val))
 
-    exact_ps: list[float] = []
+    exact_items: list[tuple[float, float, float, str, float]] = []
     emp_ps: list[float] = []
     summaries: list[ModRollSummary] = []
 
@@ -106,7 +239,7 @@ def compute_roll_percentiles(
                 else:
                     p_i = (b - v + 1.0) / (b - a + 1.0)
                 p_i = _clip_prob(p_i)
-                exact_ps.append(p_i)
+                exact_items.append((v, a, b, polarity, 1.0))
                 top_pct = round(p_i * 100.0, 2)
         else:
             pool_vals = pool_by_hash.get(h)
@@ -130,9 +263,9 @@ def compute_roll_percentiles(
         )
 
     roll_top_pct: float | None
-    if exact_ps:
-        stat = -2.0 * sum(math.log(p) for p in exact_ps)
-        roll_top_pct = float(chi2.sf(stat, df=2 * len(exact_ps)) * 100.0)
+    if exact_items:
+        dp_pct = _exact_discrete_tail_pct(exact_items)
+        roll_top_pct = dp_pct if dp_pct is not None else _mid_p_fisher_pct(exact_items)
     elif emp_ps:
         log_mean = sum(math.log(p) for p in emp_ps) / len(emp_ps)
         roll_top_pct = math.exp(log_mean) * 100.0

@@ -736,3 +736,129 @@ def test_v11_passive_gating_cross_league_fx_and_async_webhook(tmp_path: Path) ->
     finally:
         asyncio.run(http_client.aclose())
         repo.close()
+
+
+def test_v12_v13_e2e_discrete_dp_dedup_survival_and_lifecycle(env) -> None:
+    client, app, played = env
+    raw_fixture = json.loads((FIXTURES / "liminal_coil_fetch.json").read_text(encoding="utf-8"))
+    lc6_perfect = json.loads(json.dumps(raw_fixture["result"][5]))  # lc_006_lvl19_high (31/31/25/30)
+    lc6_perfect["id"] = "lc6_dp_probe"
+    lc6_perfect["listing"]["indexed"] = _now_iso()
+    lc6_perfect["listing"]["price"]["amount"] = 10.0
+
+    pool = _build_liminal_pool()
+    # Add a clear ephemeral listing that will disappear on re-bootstrap
+    vanishing = _make_liminal_coil(
+        "vanish_sold_01", 20, 14.0, "divine", 28, 28, 21, 26, fee={"amount": 20000, "currency": "gold"}
+    )
+    pool.append(vanishing)
+    boot = client.post(
+        "/api/watchlists/bootstrap",
+        json={
+            "search_id": "V12LC",
+            "label": "Liminal V1.2",
+            "league": LEAGUE,
+            "search_url": "https://www.pathofexile.com/trade2/search/poe2/V12LC",
+            "instant_buyout_only": True,
+            "items": pool,
+        },
+    )
+    assert boot.status_code == 200
+    all_ids_before = [it["id"] for it in pool]
+
+    # 1. Exact discrete DP roll percentile: perfect 4-mod roll hits <= 0.02% (reachable Tier 3 roll gate!)
+    r_perf = client.post(
+        "/api/watchlists/V12LC/live-hit",
+        json={
+            "league": LEAGUE,
+            "search_url": "https://www.pathofexile.com/trade2/search/poe2/V12LC",
+            "source": "passive",
+            "items": [lc6_perfect],
+        },
+    )
+    assert r_perf.status_code == 200
+    hp = r_perf.json()["results"][0]
+    assert hp["roll_top_pct"] == pytest.approx(100.0 / (9 * 9 * 11 * 11), rel=1e-2)
+    assert hp["roll_top_pct"] < 1.0
+    assert hp["fee_gold"] == 8500
+    assert hp["deal_score"] is not None
+
+    # 2. Passive-then-live dedup (no infinite re-alert on second live hit!)
+    jackpot = _make_liminal_coil(
+        "v12_passive_then_live", 20, 7.0, "divine", 31, 31, 25, 30, fee={"amount": 22000, "currency": "gold"}
+    )
+    r_p = client.post(
+        "/api/watchlists/V12LC/live-hit",
+        json={"league": LEAGUE, "search_url": "https://www.pathofexile.com/trade2/search/poe2/V12LC", "source": "passive", "items": [jackpot]},
+    )
+    assert r_p.json()["results"][0]["alert_dispatched"] is False
+    assert r_p.json()["results"][0]["exalt_per_10k_gold"] is not None
+    assert r_p.json()["results"][0]["deal_score"] is not None
+    assert len(played) == 0
+
+    r_l1 = client.post(
+        "/api/watchlists/V12LC/live-hit",
+        json={"league": LEAGUE, "search_url": "https://www.pathofexile.com/trade2/search/poe2/V12LC", "source": "live", "items": [jackpot]},
+    )
+    assert r_l1.json()["results"][0]["alert_dispatched"] is True
+    assert len(played) == 1
+
+    r_l2 = client.post(
+        "/api/watchlists/V12LC/live-hit",
+        json={"league": LEAGUE, "search_url": "https://www.pathofexile.com/trade2/search/poe2/V12LC", "source": "live", "items": [jackpot]},
+    )
+    assert r_l2.json()["results"][0]["alert_dispatched"] is False
+    assert len(played) == 1  # NO infinite re-alert!
+
+    # 3. Disappearance tracking via all_result_ids: vanishing item becomes gone_at + estimated_sold=1 & evicted from active_cache
+    remaining_ids = [lid for lid in all_ids_before if lid != "vanish_sold_01"]
+    reboot = client.post(
+        "/api/watchlists/bootstrap",
+        json={
+            "search_id": "V12LC",
+            "label": "Liminal V1.2",
+            "league": LEAGUE,
+            "search_url": "https://www.pathofexile.com/trade2/search/poe2/V12LC",
+            "instant_buyout_only": True,
+            "items": pool[:10],
+            "all_result_ids": remaining_ids,
+        },
+    )
+    assert reboot.status_code == 200
+    assert "vanish_sold_01" not in app.state.active_cache["V12LC"]
+    training_rows = app.state.repo.get_training_listings("V12LC", instant_buyout_only=True)
+    vanished = [r for r in training_rows if r["listing_id"] == "vanish_sold_01"]
+    assert len(vanished) == 1 and vanished[0]["estimated_sold"] is True
+
+    # 4. Watchlist diagnostics expose buckets, simulate, retrain, per-watchlist mute, delete
+    wl_list = client.get("/api/watchlists").json()
+    wl = next(w for w in wl_list if w["search_id"] == "V12LC")
+    assert len(wl["buckets"]) >= 2
+
+    sim = client.post("/api/watchlists/V12LC/simulate", json={"limit": 100})
+    assert sim.status_code == 200
+    assert sim.json()["evaluated"] >= 2
+    assert sim.json()["would_alert_total"] >= 1
+
+    ret = client.post("/api/watchlists/V12LC/retrain")
+    assert ret.status_code == 200
+    assert ret.json()["model_mode"] == "dual"
+
+    # Per-watchlist mute suppresses alert even on live jackpot
+    client.patch("/api/watchlists/V12LC/config", json={"muted": True})
+    jackpot2 = _make_liminal_coil(
+        "v12_muted_jackpot", 20, 6.0, "divine", 31, 31, 25, 30, fee={"amount": 22000, "currency": "gold"}
+    )
+    r_muted = client.post(
+        "/api/watchlists/V12LC/live-hit",
+        json={"league": LEAGUE, "search_url": "https://www.pathofexile.com/trade2/search/poe2/V12LC", "source": "live", "items": [jackpot2]},
+    )
+    assert r_muted.json()["results"][0]["tier"] == 3
+    assert r_muted.json()["results"][0]["alert_dispatched"] is False
+
+    # Delete cleans up DB, active_cache, and scorer bundle
+    deleted = client.delete("/api/watchlists/V12LC")
+    assert deleted.status_code == 200
+    assert deleted.json() == {"deleted": True, "search_id": "V12LC"}
+    assert "V12LC" not in app.state.active_cache
+    assert client.get("/api/watchlists").json() == []

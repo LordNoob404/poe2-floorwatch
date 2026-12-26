@@ -21,11 +21,12 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.features.extractor import PoE2FeatureExtractor
-from app.features.percentiles import compute_roll_percentiles
+from app.features.percentiles import compute_roll_percentiles, compute_weighted_roll_percentile
 from app.ml.pareto import _parse_age_hours, find_pareto_floor, make_bucket_key
 from app.ml.quantile_model import (
     MIN_DUAL_SAMPLES,
     _extract_age_hours,
+    predict_model_details,
     predict_model_floor,
     predict_model_floors,
     train_quantile_model,
@@ -222,10 +223,9 @@ def test_roll_percentiles_exact_polarity_and_empirical() -> None:
     # lc_006 has perfect max rolls: 31 in [23,31], 31 in [23,31], 25 in [15,25], 30 in [20,30]
     lc6 = items["lc_006_lvl19_high"]
     pct, summaries = compute_roll_percentiles(lc6, [])
-    ps = [1 / 9, 1 / 9, 1 / 11, 1 / 11]
-    expected_pct = float(chi2.sf(-2.0 * sum(math.log(p) for p in ps), df=2 * len(ps)) * 100.0)
+    expected_pct = 100.0 / (9.0 * 9.0 * 11.0 * 11.0)  # Exact discrete DP: 0.010203%
     assert pct == pytest.approx(expected_pct, rel=1e-4)
-    assert pct < 5.0  # Fisher chi2_8 for [1/9, 1/9, 1/11, 1/11] is ~1.85%
+    assert pct <= 1.0
     assert len(summaries) == 4
     assert all(s.range is not None and s.top_pct is not None for s in summaries)
 
@@ -734,8 +734,8 @@ def test_v11_fisher_four_mod_calibration() -> None:
     )
     pct, _ = compute_roll_percentiles(cand, [])
     assert pct is not None
-    # Fisher combined p-value for 4 mods at p=0.30 is ~29.18% (NOT 0.30^4 = 0.81%!).
-    assert pct == pytest.approx(29.18, abs=0.2)
+    # Exact discrete DP combined tail probability for 4 mods at p_i=0.30 is ~27.77% (Fisher chi2_8 ~29.18%, NOT 0.30^4 = 0.81%!).
+    assert pct == pytest.approx(27.77, abs=0.1)
     assert pct > 20.0
 
     # Single-mod identity: Fisher chi2_2(-2*log(p)) == p.
@@ -1043,4 +1043,463 @@ def test_v11_scorer_min_savings_and_snr_guard(tmp_path: Path) -> None:
     assert hit_snr.mode == "dual"
     assert hit_snr.pareto_floor_exalt is None
     assert hit_snr.tier == 1
+
+
+# ---------------------------------------------------------------------------
+# V1.2 / V1.3 Enhancement Tests
+# ---------------------------------------------------------------------------
+
+
+def test_v12_exact_discrete_dp_and_weighted_roll_rank() -> None:
+    # Single-mod exact discrete: [1..10], v=10 -> 10.0%
+    cand_1 = ExtractedItem(
+        listing_id="dp_1",
+        item_name="Single",
+        base_type="Ring",
+        rarity="unique",
+        indexed_at=_iso_hours_ago(1.0, NOW),
+        age_hours=1.0,
+        mod_values={"explicit.a": 10.0},
+        mod_bounds={"explicit.a": (1.0, 10.0)},
+        explicit_stat_hashes=["explicit.a"],
+    )
+    pct_1, _ = compute_roll_percentiles(cand_1, [])
+    assert pct_1 == pytest.approx(10.0, abs=1e-6)
+
+    # 4-mod p_i=0.30 (v=71 in [1..100]) -> exact DP ~29% (NOT 0.81%!)
+    cand_4 = ExtractedItem(
+        listing_id="dp_4",
+        item_name="FourMod",
+        base_type="Ring",
+        rarity="unique",
+        indexed_at=_iso_hours_ago(1.0, NOW),
+        age_hours=1.0,
+        mod_values={f"explicit.m{i}": 71.0 for i in range(4)},
+        mod_bounds={f"explicit.m{i}": (1.0, 100.0) for i in range(4)},
+        explicit_stat_hashes=[f"explicit.m{i}" for i in range(4)],
+    )
+    pct_4, _ = compute_roll_percentiles(cand_4, [])
+    assert pct_4 is not None
+    assert pct_4 == pytest.approx(29.0, abs=2.0)
+
+    # Weighted roll rank: max primary mod (w=1.0) MUST rank better (lower %) than max filler mod (w=0.1)
+    weights = {"explicit.primary": 1.0, "explicit.filler": 0.1}
+    cand_primary_max = ExtractedItem(
+        listing_id="w_prim",
+        item_name="Weighted",
+        base_type="Ring",
+        rarity="unique",
+        indexed_at=_iso_hours_ago(1.0, NOW),
+        age_hours=1.0,
+        mod_values={"explicit.primary": 10.0, "explicit.filler": 1.0},
+        mod_bounds={"explicit.primary": (1.0, 10.0), "explicit.filler": (1.0, 10.0)},
+        explicit_stat_hashes=["explicit.primary", "explicit.filler"],
+    )
+    cand_filler_max = cand_primary_max.model_copy(
+        update={
+            "listing_id": "w_fill",
+            "mod_values": {"explicit.primary": 1.0, "explicit.filler": 10.0},
+        }
+    )
+    w_prim = compute_weighted_roll_percentile(cand_primary_max, weights)
+    w_fill = compute_weighted_roll_percentile(cand_filler_max, weights)
+    assert w_prim is not None and w_fill is not None
+    assert w_prim < w_fill
+    assert w_prim <= 15.0
+    assert w_fill >= 75.0
+    assert compute_weighted_roll_percentile(cand_primary_max, None) is None
+    assert compute_weighted_roll_percentile(cand_primary_max, {}) is None
+
+
+def test_v12_extractor_signed_bounds_reduced_line() -> None:
+    extractor = PoE2FeatureExtractor()
+    entry = {
+        "id": "neg_bounds_01",
+        "listing": {"fee": {"amount": 25000, "currency": "gold"}},
+        "item": {
+            "name": "Cursed Charm",
+            "baseType": "Ring",
+            "rarity": "unique",
+            "explicitMods": [
+                "12% reduced Attribute Requirements",
+                "Every 4 seconds, 15% reduced Reservation Efficiency",
+                "-8% to Fire Resistance",
+            ],
+            "extended": {
+                "mods": {
+                    "explicit": [
+                        {"magnitudes": [{"hash": "explicit.attr_red", "min": -20, "max": -10}]},
+                        {"magnitudes": [{"hash": "explicit.res_red", "min": -20, "max": -10}]},
+                        {"magnitudes": [{"hash": "explicit.neg_fire", "min": -15, "max": -5}]},
+                    ]
+                },
+                "hashes": {
+                    "explicit": [
+                        ["explicit.attr_red", [0]],
+                        ["explicit.res_red", [1]],
+                        ["explicit.neg_fire", [2]],
+                    ]
+                },
+            },
+        },
+    }
+    ext = extractor.extract(entry, now=NOW)
+    assert ext.mod_values["explicit.attr_red"] == pytest.approx(-12.0)
+    assert ext.mod_bounds["explicit.attr_red"] == (-20.0, -10.0)
+    assert ext.mod_values["explicit.res_red"] == pytest.approx(-15.0)
+    # Already-negative line must NOT be double-negated.
+    assert ext.mod_values["explicit.neg_fire"] == pytest.approx(-8.0)
+
+
+def test_v12_extractor_rare_gear_features() -> None:
+    extractor = PoE2FeatureExtractor()
+    entry = {
+        "id": "rare_full_01",
+        "listing": {
+            "account": {"name": "  ExileTrader99  "},
+            "fee": {"amount": 18500, "currency": "gold"},
+            "method": "instant",
+            "price": {"amount": 5, "currency": "divine"},
+        },
+        "item": {
+            "name": "Miracle Carapace",
+            "baseType": "Expert Plate",
+            "rarity": "rare",
+            "ilvl": 82,
+            "socketedItems": [{"name": "Iron Rune"}],
+            "runeMods": ["+20% to Fire Resistance", "+20% to Cold Resistance"],
+            "explicitMods": [
+                "+30% to Fire Resistance",
+                "+15% to all Elemental Resistances",
+                "+20% to Chaos Resistance",
+                "+25 to Strength",
+                "+10 to all Attributes",
+                "+5% to maximum Fire Resistance",
+                "15% reduced Attribute Requirements",
+            ],
+            "extended": {
+                "ar": 850.5,
+                "ev": 420.0,
+                "es": 0,
+                "dps": 310.2,
+                "pdps": 200.0,
+                "edps": 110.2,
+                "aps": 1.65,
+                "crit": 8.5,
+                "mods": {
+                    "explicit": [
+                        {"tier": "S1", "magnitudes": [{"hash": "explicit.fire_res", "min": 25, "max": 35}]},
+                        {"tier": "S2", "magnitudes": [{"hash": "explicit.all_ele", "min": 10, "max": 16}]},
+                        {"tier": "S3", "magnitudes": [{"hash": "explicit.chaos_res", "min": 15, "max": 25}]},
+                        {"tier": "P1", "magnitudes": [{"hash": "explicit.str", "min": 20, "max": 30}]},
+                    ]
+                },
+                "hashes": {
+                    "explicit": [
+                        ["explicit.fire_res", [0]],
+                        ["explicit.all_ele", [1]],
+                        ["explicit.chaos_res", [2]],
+                        ["explicit.str", [3]],
+                        ["explicit.all_attr", [4]],
+                        ["explicit.max_fire", [5]],
+                        ["explicit.attr_req", [6]],
+                    ],
+                    "rune": [
+                        ["rune.fire_res", [0]],
+                        ["rune.cold_res", [1]],
+                    ],
+                },
+            },
+        },
+    }
+    ext = extractor.extract(entry, now=NOW)
+    assert ext.account_name == "ExileTrader99"
+    assert ext.fee_gold == 18500
+    assert ext.socketed_rune_count == 2  # max(1 socketedItems, 2 runeMods)
+    assert ext.rune_mod_hashes == ["rune.fire_res", "rune.cold_res"]
+    assert "rune.fire_res" not in ext.explicit_stat_hashes
+    assert "rune.fire_res" not in ext.mod_values
+
+    assert ext.local_stats == {
+        "dps": 310.2,
+        "pdps": 200.0,
+        "edps": 110.2,
+        "ar": 850.5,
+        "ev": 420.0,
+        "aps": 1.65,
+        "crit": 8.5,
+    }
+    assert "es" not in ext.local_stats  # zero excluded
+
+    assert ext.affix_counts == {
+        "prefix_count": 1,
+        "suffix_count": 3,
+        "open_prefixes": 2,
+        "open_suffixes": 0,
+    }
+    # ele res: 30 (fire) + 3*15 (all ele) = 75 (max fire excluded, rune excluded)
+    # all res: 75 + 20 (chaos) = 95
+    # attributes: 25 (str) + 3*10 (all attr) = 55 (attr req excluded)
+    assert ext.pseudo_stats["total_ele_res"] == pytest.approx(75.0)
+    assert ext.pseudo_stats["total_all_res"] == pytest.approx(95.0)
+    assert ext.pseudo_stats["total_attributes"] == pytest.approx(55.0)
+
+
+def test_v12_pareto_seller_dedup_and_live_ts_cache() -> None:
+    def mk(lid: str, price: float, account: str | None, age_h: float = 5.0) -> dict[str, Any]:
+        item = ExtractedItem(
+            listing_id=lid,
+            item_name="Test",
+            base_type="Base",
+            rarity="unique",
+            indexed_at=_iso_hours_ago(age_h, NOW),
+            age_hours=age_h,
+            has_buyout_fee=True,
+            socket_count=1,
+            granted_skill_level=0,
+            account_name=account,
+            mod_values={"explicit.stat_a": 60.0},
+            mod_bounds={"explicit.stat_a": (0.0, 100.0)},
+            explicit_stat_hashes=["explicit.stat_a"],
+        )
+        return _make_listing_row(item, price_exalt=price)
+
+    cand = ExtractedItem(
+        listing_id="cand_sd",
+        item_name="Test",
+        base_type="Base",
+        rarity="unique",
+        indexed_at=_iso_hours_ago(0.1, NOW),
+        age_hours=0.1,
+        has_buyout_fee=True,
+        socket_count=1,
+        granted_skill_level=0,
+        mod_values={"explicit.stat_a": 50.0},
+        mod_bounds={"explicit.stat_a": (0.0, 100.0)},
+        explicit_stat_hashes=["explicit.stat_a"],
+    )
+
+    # 1 price-fixer lists 6 copies at 500 ex; 4 honest sellers list at 1000..1150 ex.
+    # Without seller dedup, the 2nd 500 ex copy keeps the floor at 500!
+    # With seller dedup, the fixer gets 1 vote (500), then outlier trim drops 500 -> floor is 1000!
+    pool = [
+        mk(f"fixer_{i}", 500.0 + i, "PriceFixerBob") for i in range(6)
+    ] + [
+        mk("honest_1", 1000.0, "SellerA"),
+        mk("honest_2", 1050.0, "SellerB"),
+        mk("honest_3", 1100.0, "SellerC"),
+        mk("honest_4", 1150.0, None),  # anonymous always kept
+    ]
+    res = find_pareto_floor(cand, pool, now=NOW)
+    assert res["pareto_floor_exalt"] == 1000.0
+    assert res["pareto_outlier_trimmed"] is True
+    # Only 1 fixer copy survived dedup
+    fixer_ids = [lid for lid in res["comparable_ids"] if lid.startswith("fixer_")]
+    assert len(fixer_ids) == 1
+    assert "honest_4" in res["comparable_ids"]
+
+    # Cache hit populates _parsed_pareto and computes live age against `now`
+    assert "_parsed_pareto" in pool[0]
+    future_now = NOW + timedelta(hours=100)
+    # All honest sellers are now >72h old; add one brand-new expensive seller
+    fresh_row = mk("fresh_high", 2000.0, "FreshSeller", age_h=0.0)
+    fresh_row["indexed_at"] = _iso_hours_ago(1.0, future_now)
+    res_future = find_pareto_floor(cand, pool + [fresh_row], now=future_now)
+    assert res_future["pareto_floor_exalt"] == 2000.0
+
+    # Cache invalidates when price_exalt changes (e.g. FX refresh)
+    single_pool = [
+        mk("fx_1", 1000.0, "S1"),
+        mk("fx_2", 1100.0, "S2"),
+        mk("fx_3", 1200.0, "S3"),
+    ]
+    assert find_pareto_floor(cand, single_pool, now=NOW)["pareto_floor_exalt"] == 1000.0
+    single_pool[0]["price_exalt"] = 1500.0
+    res_fx = find_pareto_floor(cand, single_pool, now=NOW)
+    assert res_fx["pareto_floor_exalt"] == 1100.0
+
+
+def test_v12_quantile_hierarchical_shrinkage_unseen_tiny_bucket(tmp_path: Path) -> None:
+    dataset = _build_liminal_coil_dataset(180, seed=77)
+    # Add a tiny n=2 bucket under skill20|sock0|corr1|enc:rare priced high (~16 div)
+    for i in range(2):
+        item = ExtractedItem(
+            listing_id=f"tiny_bkt_{i}",
+            item_name="Liminal Coil",
+            base_type="Twisted Wand",
+            rarity="unique",
+            indexed_at=_iso_hours_ago(2.0, NOW),
+            age_hours=2.0,
+            has_buyout_fee=True,
+            corrupted=True,
+            socket_count=0,
+            quality=20,
+            ilvl=82,
+            granted_skill_level=20,
+            enchant_hashes=["enc.rare"],
+            mod_values={
+                "explicit.stat_chaos_per_curse": 28.0,
+                "explicit.stat_phys_per_curse": 28.0,
+                "explicit.stat_cast_speed": 22.0,
+                "explicit.stat_more_spell_dmg": 26.0,
+            },
+            explicit_stat_hashes=[
+                "explicit.stat_chaos_per_curse",
+                "explicit.stat_phys_per_curse",
+                "explicit.stat_cast_speed",
+                "explicit.stat_more_spell_dmg",
+            ],
+        )
+        dataset.append(_make_listing_row(item, price_exalt=16.0 * DIVINE_TO_EXALT))
+
+    diag, bundle = train_quantile_model("hier_test", dataset, models_dir=tmp_path, now=NOW)
+    assert diag.mode == "dual"
+    assert bundle is not None
+    assert "hier_q20" in bundle
+    assert "hier_sigma" in bundle
+    assert "buckets" in diag.feature_schema["diagnostics_extra"]
+    assert len(diag.feature_schema["diagnostics_extra"]["buckets"]) >= 2
+
+    # Tiny n=2 bucket inherits skill20 parent baseline (~12-16 div), NOT global (~1-2 div)!
+    cand_tiny = ExtractedItem(
+        listing_id="cand_tiny",
+        item_name="Liminal Coil",
+        base_type="Twisted Wand",
+        rarity="unique",
+        indexed_at=_iso_hours_ago(0.1, NOW),
+        age_hours=0.1,
+        corrupted=True,
+        socket_count=0,
+        quality=20,
+        ilvl=82,
+        granted_skill_level=20,
+        enchant_hashes=["enc.rare"],
+        mod_values={
+            "explicit.stat_chaos_per_curse": 28.0,
+            "explicit.stat_phys_per_curse": 28.0,
+            "explicit.stat_cast_speed": 22.0,
+            "explicit.stat_more_spell_dmg": 26.0,
+        },
+    )
+    p20, p50, b_sigma = predict_model_details(bundle, cand_tiny)
+    assert p20 > 10.0 * DIVINE_TO_EXALT
+    assert p50 >= p20
+    assert b_sigma >= 0.03
+
+    # Completely unseen bucket under skill20|sock0 also inherits skill20 parent baseline!
+    cand_unseen = cand_tiny.model_copy(
+        update={"listing_id": "cand_unseen", "enchant_hashes": ["enc.brand_new"]}
+    )
+    p20_unseen, _, _ = predict_model_details(bundle, cand_unseen)
+    assert p20_unseen > 10.0 * DIVINE_TO_EXALT
+
+
+def test_v12_drawback_mod_warnings_survival_and_rare_features(tmp_path: Path) -> None:
+    rng = random.Random(314)
+    dataset: list[dict[str, Any]] = []
+    for i in range(100):
+        drawback = rng.uniform(5.0, 25.0)
+        unlabeled_neg = rng.uniform(1.0, 50.0)
+        # Higher drawback & higher unlabeled_neg strongly reduce price
+        div_price = max(1.0, 12.0 - 0.25 * drawback - 0.10 * unlabeled_neg + rng.uniform(-0.3, 0.3))
+        age_h = rng.uniform(1.0, 48.0)
+        item = ExtractedItem(
+            listing_id=f"db_{i}",
+            item_name="Rare Armor",
+            base_type="Plate",
+            rarity="rare",
+            indexed_at=_iso_hours_ago(age_h, NOW),
+            age_hours=age_h,
+            has_buyout_fee=True,
+            socket_count=0,
+            account_name="SpamSeller" if i < 5 else f"Trader_{i}",
+            socketed_rune_count=1 if i % 3 == 0 else 0,
+            local_stats={"ar": 500.0 + 10.0 * rng.random()},
+            affix_counts={"open_prefixes": i % 3, "open_suffixes": (i + 1) % 3},
+            pseudo_stats={"total_ele_res": 60.0 + rng.uniform(0, 40), "total_all_res": 80.0 + rng.uniform(0, 40)},
+            mod_values={
+                "explicit.drawback_cost": drawback,
+                "explicit.mystery_bad": unlabeled_neg,
+            },
+            mod_labels={
+                "explicit.drawback_cost": "#% increased Mana Cost of Skills",
+                "explicit.mystery_bad": "# to Hidden Stat",
+            },
+            explicit_stat_hashes=["explicit.drawback_cost", "explicit.mystery_bad"],
+        )
+        row = _make_listing_row(item, price_exalt=div_price * DIVINE_TO_EXALT)
+        if i % 7 == 0:
+            row["estimated_sold"] = True
+        dataset.append(row)
+
+    diag, bundle = train_quantile_model("drawback_test", dataset, models_dir=tmp_path, now=NOW)
+    assert diag.mode == "dual"
+    assert bundle is not None
+    warnings = diag.feature_schema["diagnostics_extra"]["negative_mod_warnings"]
+    assert "explicit.mystery_bad" in warnings
+    assert "explicit.mystery_bad" in bundle["negative_mod_warnings"]
+    # Drawback mod should NOT be flagged in negative_mod_warnings (handled directly by drawback keyword)
+    assert "explicit.drawback_cost" not in warnings
+    # Rare gear extra features tracked
+    extras = bundle["extra_feature_keys"]
+    assert "ar" in extras
+    assert "open_prefixes" in extras
+    assert "total_ele_res" in extras
+    assert "socketed_rune_count" in extras
+
+
+def test_v12_scorer_deal_score_gold_eff_and_evict(tmp_path: Path) -> None:
+    dataset = _build_liminal_coil_dataset(80, seed=55)
+    scorer = FloorScorer(models_dir=tmp_path)
+    cfg = WatchlistConfig()
+    scorer.train("score_v12", dataset, cfg, instant_buyout_only=True)
+
+    cand = ExtractedItem(
+        listing_id="v12_deal",
+        item_name="Liminal Coil",
+        base_type="Twisted Wand",
+        rarity="unique",
+        indexed_at=_iso_hours_ago(0.1, NOW),
+        age_hours=0.1,
+        has_buyout_fee=True,
+        fee_gold=20000,
+        socket_count=0,
+        quality=20,
+        ilvl=82,
+        granted_skill_level=20,
+        mod_values={
+            "explicit.stat_chaos_per_curse": 31.0,
+            "explicit.stat_phys_per_curse": 31.0,
+            "explicit.stat_cast_speed": 25.0,
+            "explicit.stat_more_spell_dmg": 30.0,
+        },
+        mod_bounds={
+            "explicit.stat_chaos_per_curse": (23.0, 31.0),
+            "explicit.stat_phys_per_curse": (23.0, 31.0),
+            "explicit.stat_cast_speed": (15.0, 25.0),
+            "explicit.stat_more_spell_dmg": (20.0, 30.0),
+        },
+        explicit_stat_hashes=[
+            "explicit.stat_chaos_per_curse",
+            "explicit.stat_phys_per_curse",
+            "explicit.stat_cast_speed",
+            "explicit.stat_more_spell_dmg",
+        ],
+    )
+    listed_ex = 7.0 * DIVINE_TO_EXALT
+    hit = scorer.score("score_v12", cand, listed_ex, "7 divine", "ok", cfg, dataset)
+    assert hit.tier == 3
+    assert hit.fee_gold == 20000
+    assert hit.weighted_roll_top_pct is not None and hit.weighted_roll_top_pct <= 1.0
+    assert hit.bucket_sigma is not None and hit.bucket_sigma >= 0.03
+    assert hit.expected_profit_exalt is not None and hit.expected_profit_exalt > 0.0
+    assert hit.exalt_per_10k_gold == pytest.approx(hit.abs_savings_exalt / 2.0, rel=1e-4)
+    assert hit.deal_score is not None and 70.0 <= hit.deal_score <= 100.0
+
+    # evict() removes cached bundle cleanly
+    assert "score_v12" in scorer._bundles
+    scorer.evict("score_v12")
+    assert "score_v12" not in scorer._bundles
+    # Evicting a missing id is a safe no-op
+    scorer.evict("does_not_exist")
 

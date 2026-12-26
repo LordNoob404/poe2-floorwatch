@@ -2,6 +2,23 @@
   "use strict";
 
   const MAX_FEED_EVENTS = 250;
+  const BROWSER_ALERTS_KEY = "poe2_floorwatch_browser_alerts";
+
+  function loadBrowserAlertsPref() {
+    try {
+      return window.localStorage.getItem(BROWSER_ALERTS_KEY) === "1";
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function saveBrowserAlertsPref(enabled) {
+    try {
+      window.localStorage.setItem(BROWSER_ALERTS_KEY, enabled ? "1" : "0");
+    } catch (_err) {
+      // ignore storage errors
+    }
+  }
 
   const state = {
     watchlists: [],
@@ -10,7 +27,10 @@
     filterSearchId: "",
     filterMinTier: 0,
     expandedKeys: new Set(),
+    expandedBucketIds: new Set(),
     muted: false,
+    browserAlerts: loadBrowserAlertsPref(),
+    audioCtx: null,
     fx: null,
     sse: null,
     reconnectTimer: null,
@@ -71,6 +91,47 @@
     return value.toFixed(2) + "σ";
   }
 
+  function fmtInt(value) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      return "—";
+    }
+    return Math.round(value).toLocaleString();
+  }
+
+  function fmtDealScore(value) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      return "—";
+    }
+    return Math.round(value) + "/100";
+  }
+
+  function dealScoreBadgeClass(value) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      return "badge-deal-low";
+    }
+    if (value >= 75) {
+      return "badge-deal-high";
+    }
+    if (value >= 50) {
+      return "badge-deal-mid";
+    }
+    return "badge-deal-low";
+  }
+
+  function fmtTopPct(value) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      return "—";
+    }
+    return "Top " + value.toFixed(1) + "%";
+  }
+
+  function fmtSignedExalt(value) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      return "—";
+    }
+    return (value > 0 ? "+" : "") + value.toFixed(1) + " ex";
+  }
+
   function fmtTimeShort(iso) {
     if (!iso) {
       return "—";
@@ -103,18 +164,35 @@
     return `${hit.search_id || ""}:${hit.listing_id || ""}:${hit.listed_raw || ""}`;
   }
 
-  function showToast(message, kind) {
+  function showToast(message, kind, action) {
     const container = document.getElementById("toast-container");
     if (!container) {
       return;
     }
-    const toast = el("div", "toast" + (kind ? " " + kind : ""), message);
+    const toast = el("div", "toast" + (kind ? " " + kind : ""));
+    if (action && action.label && typeof action.onClick === "function") {
+      const row = el("div", "toast-row");
+      row.appendChild(el("span", "", message));
+      const btn = el("button", "toast-action-btn", action.label);
+      btn.type = "button";
+      btn.addEventListener("click", function () {
+        if (toast.parentNode) {
+          toast.parentNode.removeChild(toast);
+        }
+        action.onClick();
+      });
+      row.appendChild(btn);
+      toast.appendChild(row);
+    } else {
+      toast.textContent = String(message);
+    }
     container.appendChild(toast);
+    const delayMs = action ? 6500 : 3400;
     window.setTimeout(function () {
       if (toast.parentNode) {
         toast.parentNode.removeChild(toast);
       }
-    }, 3400);
+    }, delayMs);
   }
 
   async function apiJson(url, options) {
@@ -271,6 +349,67 @@
     }
   }
 
+  function playBrowserChime(tier) {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) {
+        return;
+      }
+      if (!state.audioCtx) {
+        state.audioCtx = new AudioCtx();
+      }
+      const ctx = state.audioCtx;
+      if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+        ctx.resume().catch(function () {});
+      }
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const freqMap = { 1: 523.25, 2: 659.25, 3: 880.0 };
+      const durMap = { 1: 0.16, 2: 0.24, 3: 0.4 };
+      osc.type = tier >= 3 ? "triangle" : "sine";
+      osc.frequency.setValueAtTime(freqMap[tier] || 523.25, now);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + (durMap[tier] || 0.2));
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + (durMap[tier] || 0.2));
+    } catch (_err) {
+      // ignore Web Audio failures (e.g. autoplay policy)
+    }
+  }
+
+  function maybeTriggerBrowserAlert(hit) {
+    if (!state.browserAlerts || !hit) {
+      return;
+    }
+    const tier = Number(hit.tier) || 0;
+    if (tier < 1 || !hit.alert_dispatched) {
+      return;
+    }
+    playBrowserChime(tier);
+    if (typeof window.Notification !== "undefined" && window.Notification.permission === "granted") {
+      try {
+        const parts = [];
+        if (hit.listed_raw) {
+          parts.push(hit.listed_raw);
+        }
+        if (typeof hit.discount_pct === "number" && Number.isFinite(hit.discount_pct)) {
+          parts.push(fmtPctFraction(hit.discount_pct) + " off");
+        }
+        if (typeof hit.deal_score === "number" && Number.isFinite(hit.deal_score)) {
+          parts.push("Score " + fmtDealScore(hit.deal_score));
+        }
+        new window.Notification(`[T${tier}] ${hit.item_name || "Deal Alert"}`, {
+          body: parts.join(" • ") || "New floorwatch alert",
+        });
+      } catch (_err) {
+        // ignore Notification errors
+      }
+    }
+  }
+
   /* Watchlists */
   function syncWatchlistFilterOptions() {
     const select = document.getElementById("filter-watchlist");
@@ -312,6 +451,122 @@
     return { wrap: wrap, input: input };
   }
 
+  function updateWatchlistState(updated) {
+    if (!updated || !updated.search_id) {
+      return;
+    }
+    const idx = state.watchlists.findIndex(function (item) {
+      return item.search_id === updated.search_id;
+    });
+    if (idx >= 0) {
+      state.watchlists[idx] = updated;
+    } else {
+      state.watchlists.push(updated);
+    }
+    state.watchlistById.set(updated.search_id, updated);
+  }
+
+  async function retrainWatchlist(searchId, btn) {
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Training...";
+    }
+    try {
+      const res = await apiJson(
+        "/api/watchlists/" + encodeURIComponent(searchId) + "/retrain",
+        { method: "POST" }
+      );
+      const mdapeText =
+        typeof res.cv_mdape === "number" && Number.isFinite(res.cv_mdape)
+          ? `, MdAPE ${fmtPctFraction(res.cv_mdape)}`
+          : "";
+      showToast(
+        `Retrained ${searchId}: ${res.model_mode} (${res.sample_count} samples${mdapeText})`,
+        "ok"
+      );
+      await loadWatchlists();
+    } catch (err) {
+      showToast("Re-train failed: " + err.message, "err");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Re-Train";
+      }
+    }
+  }
+
+  async function deleteWatchlist(wl, btn) {
+    const label = wl.label || wl.search_id;
+    if (!window.confirm(`Delete watchlist "${label}" (${wl.search_id}) and its stored data?`)) {
+      return;
+    }
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Deleting...";
+    }
+    try {
+      await apiJson("/api/watchlists/" + encodeURIComponent(wl.search_id), {
+        method: "DELETE",
+      });
+      state.watchlists = state.watchlists.filter(function (item) {
+        return item.search_id !== wl.search_id;
+      });
+      state.watchlistById.delete(wl.search_id);
+      state.expandedBucketIds.delete(wl.search_id);
+      syncWatchlistFilterOptions();
+      renderWatchlists();
+      await loadEvents();
+      showToast("Deleted watchlist " + label, "ok");
+    } catch (err) {
+      showToast("Delete failed: " + err.message, "err");
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Delete";
+      }
+    }
+  }
+
+  async function toggleModPolarity(hit, mod, btn) {
+    const wl = state.watchlistById.get(hit.search_id);
+    if (!wl || !mod.stat_hash) {
+      return;
+    }
+    const cfg = wl.config || {};
+    const existing = cfg.polarity_overrides || {};
+    const current = existing[mod.stat_hash] === "lower" ? "lower" : "higher";
+    const nextPolarity = current === "higher" ? "lower" : "higher";
+    const merged = Object.assign({}, existing);
+    merged[mod.stat_hash] = nextPolarity;
+
+    btn.disabled = true;
+    try {
+      const updated = await apiJson(
+        "/api/watchlists/" + encodeURIComponent(hit.search_id) + "/config",
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ polarity_overrides: merged }),
+        }
+      );
+      updateWatchlistState(updated);
+      renderWatchlists();
+      renderFeed();
+      showToast(
+        `Set ${mod.label || mod.stat_hash} polarity to ${nextPolarity}`,
+        "ok",
+        {
+          label: "Retrain now",
+          onClick: function () {
+            retrainWatchlist(hit.search_id, null);
+          },
+        }
+      );
+    } catch (err) {
+      showToast("Failed to update polarity: " + err.message, "err");
+      btn.disabled = false;
+    }
+  }
+
   function renderWatchlists() {
     const grid = document.getElementById("watchlists-grid");
     const countEl = document.getElementById("watchlist-count");
@@ -349,6 +604,9 @@
       if (wl.instant_buyout_only) {
         sub.appendChild(el("span", "badge badge-neutral", "instant buyout"));
       }
+      if (cfg.muted) {
+        sub.appendChild(el("span", "badge badge-warn", "muted"));
+      }
       const safeUrl = safeHttpUrl(wl.search_url);
       if (safeUrl) {
         const link = el("a", "trade-link", "Trade ↗");
@@ -360,11 +618,48 @@
       titleBox.appendChild(sub);
       header.appendChild(titleBox);
 
+      const headerBadges = el("div", "wl-action-group");
+      if (wl.drift && wl.drift.drifted) {
+        const driftBadge = el("span", "badge badge-drift", "DRIFT");
+        if (wl.drift.reason) {
+          driftBadge.title = wl.drift.reason;
+        }
+        headerBadges.appendChild(driftBadge);
+      }
       const mode = wl.model_mode || "pareto_only";
-      header.appendChild(
+      headerBadges.appendChild(
         el("span", "badge " + (mode === "dual" ? "badge-dual" : "badge-pareto"), mode)
       );
+      header.appendChild(headerBadges);
       card.appendChild(header);
+
+      // Drift & Negative Mod Polarity warnings
+      const hasDrift = Boolean(wl.drift && wl.drift.drifted);
+      const negWarnings = Array.isArray(wl.negative_mod_warnings)
+        ? wl.negative_mod_warnings
+        : [];
+      if (hasDrift || negWarnings.length > 0) {
+        const warnBox = el("div", "wl-warnings");
+        if (hasDrift) {
+          const driftRow = el("div", "wl-drift-row");
+          driftRow.appendChild(el("span", "badge badge-drift", "Drift Warning"));
+          let driftText = wl.drift.reason || "Live below-P20 rate drifted from expected coverage.";
+          if (typeof wl.drift.below_p20_rate === "number" && Number.isFinite(wl.drift.below_p20_rate)) {
+            driftText += ` (below-P20: ${fmtPctFraction(wl.drift.below_p20_rate)}, n=${wl.drift.sample_count || 0})`;
+          }
+          driftRow.appendChild(el("span", "", driftText));
+          warnBox.appendChild(driftRow);
+        }
+        if (negWarnings.length > 0) {
+          const negRow = el("div", "wl-neg-chips");
+          negRow.appendChild(el("span", "meta-label", "Polarity Warnings"));
+          negWarnings.forEach(function (warn) {
+            negRow.appendChild(el("span", "badge badge-warn", String(warn)));
+          });
+          warnBox.appendChild(negRow);
+        }
+        card.appendChild(warnBox);
+      }
 
       // Stats grid
       const stats = el("div", "wl-stats");
@@ -407,6 +702,50 @@
       s4.appendChild(el("span", "stat-val mono", fmtTimestamp(wl.last_bootstrapped_at)));
       stats.appendChild(s4);
       card.appendChild(stats);
+
+      // Expandable Buckets Breakdown Table
+      const buckets = Array.isArray(wl.buckets) ? wl.buckets : [];
+      if (buckets.length > 0) {
+        const details = el("details", "buckets-details");
+        details.open = state.expandedBucketIds.has(wl.search_id);
+        details.addEventListener("toggle", function () {
+          if (details.open) {
+            state.expandedBucketIds.add(wl.search_id);
+          } else {
+            state.expandedBucketIds.delete(wl.search_id);
+          }
+        });
+        details.appendChild(
+          el("summary", "buckets-summary", `Buckets Breakdown (${buckets.length})`)
+        );
+
+        const tblWrap = el("div", "buckets-table-wrap");
+        const tbl = el("table", "buckets-table");
+        const thead = document.createElement("thead");
+        const headRow = document.createElement("tr");
+        headRow.appendChild(el("th", "", "bucket_key"));
+        headRow.appendChild(el("th", "num", "n"));
+        headRow.appendChild(el("th", "num", "P20"));
+        headRow.appendChild(el("th", "num", "P50"));
+        headRow.appendChild(el("th", "num", "σ"));
+        thead.appendChild(headRow);
+        tbl.appendChild(thead);
+
+        const tbody = document.createElement("tbody");
+        buckets.forEach(function (b) {
+          const bRow = document.createElement("tr");
+          bRow.appendChild(el("td", "mono", b.bucket_key || "—"));
+          bRow.appendChild(el("td", "num mono", String(b.sample_count !== undefined ? b.sample_count : 0)));
+          bRow.appendChild(el("td", "num mono", fmtExalt(b.p20_exalt)));
+          bRow.appendChild(el("td", "num mono", fmtExalt(b.p50_exalt)));
+          bRow.appendChild(el("td", "num mono", fmtNum(b.oof_sigma, 3)));
+          tbody.appendChild(bRow);
+        });
+        tbl.appendChild(tbody);
+        tblWrap.appendChild(tbl);
+        details.appendChild(tblWrap);
+        card.appendChild(details);
+      }
 
       // Inline threshold editor
       const form = el("form", "threshold-editor");
@@ -462,7 +801,7 @@
       gridInputs.appendChild(t1Col);
       form.appendChild(gridInputs);
 
-      const extraGrid = el("div", "extra-config-grid");
+      const extraGrid = el("div", "extra-config-grid-v2");
       const minSavingsInput = makeThresholdInput(
         "Min Savings (ex)",
         cfg.min_savings_exalt !== undefined ? cfg.min_savings_exalt : 10,
@@ -473,6 +812,13 @@
         cfg.min_snr_sigma !== undefined ? cfg.min_snr_sigma : 1.5,
         "0.1"
       );
+      const cooldownInput = makeThresholdInput(
+        "Cooldown (sec)",
+        cfg.alert_cooldown_sec !== undefined ? cfg.alert_cooldown_sec : 0,
+        "1"
+      );
+
+      const checkRow = el("div", "wl-checkbox-row");
       const passiveLabel = el("label", "checkbox-label");
       const passiveCheckbox = document.createElement("input");
       passiveCheckbox.type = "checkbox";
@@ -480,10 +826,25 @@
       passiveLabel.appendChild(passiveCheckbox);
       passiveLabel.appendChild(el("span", "", "Alert on Passive"));
 
+      const muteLabel = el("label", "checkbox-label");
+      const muteCheckbox = document.createElement("input");
+      muteCheckbox.type = "checkbox";
+      muteCheckbox.checked = Boolean(cfg.muted);
+      muteLabel.appendChild(muteCheckbox);
+      muteLabel.appendChild(el("span", "", "Mute Watchlist"));
+
+      checkRow.appendChild(passiveLabel);
+      checkRow.appendChild(muteLabel);
+
       extraGrid.appendChild(minSavingsInput.wrap);
       extraGrid.appendChild(minSnrInput.wrap);
-      extraGrid.appendChild(passiveLabel);
+      extraGrid.appendChild(cooldownInput.wrap);
+      extraGrid.appendChild(checkRow);
       form.appendChild(extraGrid);
+
+      const simPreview = el("div", "sim-preview mono");
+      simPreview.hidden = true;
+      form.appendChild(simPreview);
 
       const actions = el("div", "editor-actions");
       const statusMsg = el("span", "save-status", "Thresholds apply to future live hits");
@@ -493,8 +854,7 @@
       actions.appendChild(saveBtn);
       form.appendChild(actions);
 
-      form.addEventListener("submit", async function (ev) {
-        ev.preventDefault();
+      function readDraftConfig() {
         const t3d = Number(t3Disc.input.value);
         const t3s = Number(t3Save.input.value);
         const t2d = Number(t2Disc.input.value);
@@ -503,26 +863,40 @@
         const t1s = Number(t1Save.input.value);
         const minSavings = Number(minSavingsInput.input.value);
         const minSnr = Number(minSnrInput.input.value);
-        const alertOnPassive = Boolean(passiveCheckbox.checked);
+        const cooldownSec = Number(cooldownInput.input.value);
 
         if (
-          [t3d, t3s, t2d, t2s, t1d, t1s, minSavings, minSnr].some(function (n) {
+          [t3d, t3s, t2d, t2s, t1d, t1s, minSavings, minSnr, cooldownSec].some(function (n) {
             return !Number.isFinite(n) || n < 0;
           })
         ) {
+          return null;
+        }
+        return {
+          tiers: Object.assign({}, tiers, {
+            t3_discount_pct: t3d / 100,
+            t3_abs_savings_exalt: t3s,
+            t2_discount_pct: t2d / 100,
+            t2_abs_savings_exalt: t2s,
+            t1_discount_pct: t1d / 100,
+            t1_abs_savings_exalt: t1s,
+          }),
+          min_savings_exalt: minSavings,
+          min_snr_sigma: minSnr,
+          alert_cooldown_sec: Math.round(cooldownSec),
+          alert_on_passive: Boolean(passiveCheckbox.checked),
+          muted: Boolean(muteCheckbox.checked),
+        };
+      }
+
+      form.addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        const draft = readDraftConfig();
+        if (!draft) {
           statusMsg.className = "save-status err";
           statusMsg.textContent = "All values must be non-negative numbers.";
           return;
         }
-
-        const mergedTiers = Object.assign({}, tiers, {
-          t3_discount_pct: t3d / 100,
-          t3_abs_savings_exalt: t3s,
-          t2_discount_pct: t2d / 100,
-          t2_abs_savings_exalt: t2s,
-          t1_discount_pct: t1d / 100,
-          t1_abs_savings_exalt: t1s,
-        });
 
         saveBtn.disabled = true;
         saveBtn.textContent = "Saving...";
@@ -535,21 +909,10 @@
             {
               method: "PATCH",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                tiers: mergedTiers,
-                min_savings_exalt: minSavings,
-                min_snr_sigma: minSnr,
-                alert_on_passive: alertOnPassive,
-              }),
+              body: JSON.stringify(draft),
             }
           );
-          const idx = state.watchlists.findIndex(function (item) {
-            return item.search_id === updated.search_id;
-          });
-          if (idx >= 0) {
-            state.watchlists[idx] = updated;
-          }
-          state.watchlistById.set(updated.search_id, updated);
+          updateWatchlistState(updated);
           showToast("Saved thresholds for " + (updated.label || updated.search_id), "ok");
           renderWatchlists();
         } catch (err) {
@@ -560,6 +923,75 @@
           saveBtn.textContent = "Save Thresholds";
         }
       });
+
+      // Lifecycle Action Bar (Re-Train, Simulate, Delete)
+      const actionBar = el("div", "wl-action-bar");
+      const leftActions = el("div", "wl-action-group");
+      const retrainBtn = el("button", "btn btn-secondary btn-sm", "Re-Train");
+      retrainBtn.type = "button";
+      retrainBtn.addEventListener("click", function () {
+        retrainWatchlist(wl.search_id, retrainBtn);
+      });
+
+      const simBtn = el("button", "btn btn-secondary btn-sm", "Simulate");
+      simBtn.type = "button";
+      simBtn.addEventListener("click", async function () {
+        const draft = readDraftConfig();
+        if (!draft) {
+          simPreview.hidden = false;
+          simPreview.className = "sim-preview err mono";
+          simPreview.textContent = "All threshold values must be non-negative numbers.";
+          return;
+        }
+        simBtn.disabled = true;
+        simBtn.textContent = "Simulating...";
+        try {
+          const res = await apiJson(
+            "/api/watchlists/" + encodeURIComponent(wl.search_id) + "/simulate",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                tiers: draft.tiers,
+                min_savings_exalt: draft.min_savings_exalt,
+                min_snr_sigma: draft.min_snr_sigma,
+              }),
+            }
+          );
+          const counts = res.tier_counts || {};
+          const t3n = counts["3"] !== undefined ? counts["3"] : counts.t3 !== undefined ? counts.t3 : counts.T3 || 0;
+          const t2n = counts["2"] !== undefined ? counts["2"] : counts.t2 !== undefined ? counts.t2 : counts.T2 || 0;
+          const t1n = counts["1"] !== undefined ? counts["1"] : counts.t1 !== undefined ? counts.t1 : counts.T1 || 0;
+          simPreview.hidden = false;
+          simPreview.className = "sim-preview mono";
+          simPreview.textContent =
+            `Would alert ${res.would_alert_total} times (T3: ${t3n}, T2: ${t2n}, T1: ${t1n})`;
+          if (typeof res.evaluated === "number") {
+            simPreview.title = `Evaluated ${res.evaluated} stored live_events`;
+          }
+        } catch (err) {
+          simPreview.hidden = false;
+          simPreview.className = "sim-preview err mono";
+          simPreview.textContent = "Simulation failed: " + err.message;
+          showToast("Simulation failed: " + err.message, "err");
+        } finally {
+          simBtn.disabled = false;
+          simBtn.textContent = "Simulate";
+        }
+      });
+
+      leftActions.appendChild(retrainBtn);
+      leftActions.appendChild(simBtn);
+
+      const deleteBtn = el("button", "btn btn-danger btn-sm", "Delete");
+      deleteBtn.type = "button";
+      deleteBtn.addEventListener("click", function () {
+        deleteWatchlist(wl, deleteBtn);
+      });
+
+      actionBar.appendChild(leftActions);
+      actionBar.appendChild(deleteBtn);
+      form.appendChild(actionBar);
 
       card.appendChild(form);
       grid.appendChild(card);
@@ -592,7 +1024,7 @@
     return true;
   }
 
-  function buildModRow(mod) {
+  function buildModRow(mod, hit) {
     const item = el("div", "mod-item");
     const header = el("div", "mod-header");
     header.appendChild(el("span", "mod-label", mod.label || mod.stat_hash || "Mod"));
@@ -616,6 +1048,23 @@
     if (typeof mod.top_pct === "number" && Number.isFinite(mod.top_pct)) {
       stats.appendChild(el("span", "badge badge-neutral", `Top ${mod.top_pct.toFixed(1)}%`));
     }
+    const wl = hit ? state.watchlistById.get(hit.search_id) : null;
+    if (mod.stat_hash && wl) {
+      const overrides = (wl.config && wl.config.polarity_overrides) || {};
+      const polarity = overrides[mod.stat_hash] === "lower" ? "lower" : "higher";
+      const polBtn = el(
+        "button",
+        "polarity-btn " + polarity,
+        polarity === "lower" ? "Lower ↓" : "Higher ↑"
+      );
+      polBtn.type = "button";
+      polBtn.title = `Toggle polarity override for ${mod.stat_hash} (currently ${polarity})`;
+      polBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        toggleModPolarity(hit, mod, polBtn);
+      });
+      stats.appendChild(polBtn);
+    }
     header.appendChild(stats);
     item.appendChild(header);
 
@@ -629,6 +1078,13 @@
     }
 
     return item;
+  }
+
+  function buildDiagBox(label, valueText) {
+    const box = el("div", "diag-box");
+    box.appendChild(el("span", "meta-label", label));
+    box.appendChild(el("span", "diag-val mono", valueText));
+    return box;
   }
 
   function buildDetailRow(hit) {
@@ -647,7 +1103,7 @@
     } else {
       const modList = el("div", "mod-list");
       mods.forEach(function (mod) {
-        modList.appendChild(buildModRow(mod));
+        modList.appendChild(buildModRow(mod, hit));
       });
       modCol.appendChild(modList);
     }
@@ -658,20 +1114,15 @@
     metaCol.appendChild(el("h4", "detail-section-title", "Scoring Metadata"));
 
     const diagGrid = el("div", "diag-grid");
-    const p50Box = el("div", "diag-box");
-    p50Box.appendChild(el("span", "meta-label", "Model P50 Fair Value"));
-    p50Box.appendChild(el("span", "diag-val mono", fmtExalt(hit.model_median_exalt)));
-    diagGrid.appendChild(p50Box);
-
-    const spreadBox = el("div", "diag-box");
-    spreadBox.appendChild(el("span", "meta-label", "Spread %"));
-    spreadBox.appendChild(el("span", "diag-val mono", fmtPctFraction(hit.spread_ratio)));
-    diagGrid.appendChild(spreadBox);
-
-    const snrBox = el("div", "diag-box");
-    snrBox.appendChild(el("span", "meta-label", "SNR (σ)"));
-    snrBox.appendChild(el("span", "diag-val mono", fmtSigma(hit.snr_sigma)));
-    diagGrid.appendChild(snrBox);
+    diagGrid.appendChild(buildDiagBox("Deal Score", fmtDealScore(hit.deal_score)));
+    diagGrid.appendChild(buildDiagBox("Model P50 Fair Value", fmtExalt(hit.model_median_exalt)));
+    diagGrid.appendChild(buildDiagBox("Expected Profit (P50)", fmtSignedExalt(hit.expected_profit_exalt)));
+    diagGrid.appendChild(buildDiagBox("Gold Fee", fmtInt(hit.fee_gold)));
+    diagGrid.appendChild(buildDiagBox("Ex / 10k Gold", fmtExalt(hit.exalt_per_10k_gold)));
+    diagGrid.appendChild(buildDiagBox("Weighted Roll Top %", fmtTopPct(hit.weighted_roll_top_pct)));
+    diagGrid.appendChild(buildDiagBox("Spread %", fmtPctFraction(hit.spread_ratio)));
+    diagGrid.appendChild(buildDiagBox("SNR (σ)", fmtSigma(hit.snr_sigma)));
+    diagGrid.appendChild(buildDiagBox("Bucket σ", fmtNum(hit.bucket_sigma, 3)));
     metaCol.appendChild(diagGrid);
 
     const bucketRow = el("div", "meta-row");
@@ -797,6 +1248,15 @@
       const itemCell = el("div", "item-cell");
       const nameLine = el("div", "item-name-line");
       nameLine.appendChild(el("span", "item-name", hit.item_name || "Unknown Item"));
+      if (typeof hit.deal_score === "number" && Number.isFinite(hit.deal_score)) {
+        const dsBadge = el(
+          "span",
+          "badge mono " + dealScoreBadgeClass(hit.deal_score),
+          fmtDealScore(hit.deal_score)
+        );
+        dsBadge.title = "Deal Score";
+        nameLine.appendChild(dsBadge);
+      }
       if (hit.new_market_high_roll) {
         nameLine.appendChild(el("span", "badge badge-high-roll", "NEW HIGH"));
       }
@@ -956,6 +1416,7 @@
       try {
         const hit = JSON.parse(ev.data);
         upsertEvent(hit);
+        maybeTriggerBrowserAlert(hit);
       } catch (err) {
         console.warn("Invalid live_hit payload:", err);
       }
@@ -1001,6 +1462,24 @@
     });
     document.getElementById("btn-mute").addEventListener("click", toggleMute);
     document.getElementById("btn-reload-watchlists").addEventListener("click", loadWatchlists);
+
+    const browserAlertsChk = document.getElementById("chk-browser-alerts");
+    if (browserAlertsChk) {
+      browserAlertsChk.checked = state.browserAlerts;
+      browserAlertsChk.addEventListener("change", function (ev) {
+        const enabled = Boolean(ev.target.checked);
+        state.browserAlerts = enabled;
+        saveBrowserAlertsPref(enabled);
+        if (enabled && typeof window.Notification !== "undefined" && window.Notification.permission === "default") {
+          try {
+            window.Notification.requestPermission().catch(function () {});
+          } catch (_err) {
+            // ignore permission request errors
+          }
+        }
+        showToast(enabled ? "Browser alerts enabled" : "Browser alerts disabled", "ok");
+      });
+    }
 
     document.getElementById("filter-watchlist").addEventListener("change", function (ev) {
       state.filterSearchId = ev.target.value || "";

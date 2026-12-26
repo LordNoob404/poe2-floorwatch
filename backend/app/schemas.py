@@ -35,6 +35,8 @@ class WatchlistConfig(BaseModel):
     min_savings_exalt: float = 10.0
     alert_on_passive: bool = False
     min_snr_sigma: float = 1.5
+    muted: bool = False
+    alert_cooldown_sec: int = 0
 
 
 class ExtractedItem(BaseModel):
@@ -60,6 +62,13 @@ class ExtractedItem(BaseModel):
     mod_bounds: dict[str, tuple[float, float]] = Field(default_factory=dict)
     mod_labels: dict[str, str] = Field(default_factory=dict)
     explicit_stat_hashes: list[str] = Field(default_factory=list)
+    account_name: str | None = None
+    fee_gold: int | None = None
+    socketed_rune_count: int = 0
+    rune_mod_hashes: list[str] = Field(default_factory=list)
+    local_stats: dict[str, float] = Field(default_factory=dict)
+    affix_counts: dict[str, int] = Field(default_factory=dict)
+    pseudo_stats: dict[str, float] = Field(default_factory=dict)
 
 
 class ModRollSummary(BaseModel):
@@ -89,6 +98,12 @@ class ScoredHit(BaseModel):
     discount_pct: float | None = None
     abs_savings_exalt: float | None = None
     roll_top_pct: float | None = None
+    weighted_roll_top_pct: float | None = None
+    fee_gold: int | None = None
+    expected_profit_exalt: float | None = None
+    exalt_per_10k_gold: float | None = None
+    deal_score: float | None = None
+    bucket_sigma: float | None = None
     tier: int = 0
     mode: Literal["dual", "pareto_only"] = "pareto_only"
     bucket_key: str
@@ -134,6 +149,7 @@ class BootstrapRequest(BaseModel):
     search_url: str
     instant_buyout_only: bool = True
     items: list[dict[str, Any]]
+    all_result_ids: list[str] | None = None
 
 
 class BootstrapResponse(BaseModel):
@@ -163,6 +179,57 @@ class WatchlistConfigPatch(BaseModel):
     min_savings_exalt: float | None = None
     alert_on_passive: bool | None = None
     min_snr_sigma: float | None = None
+    muted: bool | None = None
+    alert_cooldown_sec: int | None = None
+
+
+class BucketDiagnostic(BaseModel):
+    """Per-structural-bucket diagnostics surfaced on WatchlistSummary."""
+
+    bucket_key: str
+    sample_count: int
+    p20_exalt: float
+    p50_exalt: float
+    oof_sigma: float
+
+
+class DriftStatus(BaseModel):
+    """Rolling live-hit coverage drift check against the P20 floor."""
+
+    sample_count: int = 0
+    below_p20_rate: float | None = None
+    drifted: bool = False
+    reason: str | None = None
+
+
+class SimulateRequest(BaseModel):
+    """Threshold what-if simulation request over stored live_events."""
+
+    tiers: TierThresholds | None = None
+    min_savings_exalt: float | None = None
+    min_snr_sigma: float | None = None
+    limit: int = Field(default=500, ge=1, le=2000)
+
+
+class SimulateResponse(BaseModel):
+    evaluated: int
+    would_alert_total: int
+    tier_counts: dict[str, int]
+    sample_hits: list[ScoredHit] = Field(default_factory=list)
+
+
+class RetrainResponse(BaseModel):
+    search_id: str
+    sample_count: int
+    model_mode: Literal["dual", "pareto_only"]
+    cv_mdape: float | None = None
+    cv_coverage: float | None = None
+    cv_skill_score: float | None = None
+
+
+class DeleteWatchlistResponse(BaseModel):
+    deleted: bool
+    search_id: str
 
 
 class WatchlistSummary(BaseModel):
@@ -183,6 +250,9 @@ class WatchlistSummary(BaseModel):
     oof_sigma: float | None = None
     model_sample_count: int | None = None
     model_trained_at: str | None = None
+    buckets: list[BucketDiagnostic] = Field(default_factory=list)
+    drift: DriftStatus | None = None
+    negative_mod_warnings: list[str] = Field(default_factory=list)
 
 
 class FXSnapshot(BaseModel):

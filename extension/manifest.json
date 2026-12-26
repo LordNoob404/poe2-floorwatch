@@ -1,12 +1,17 @@
 {
   "manifest_version": 3,
   "name": "PoE2 FloorWatch",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Read-only local deal detector and watchlist bootstrapper for Path of Exile 2 trade.",
   "browser_specific_settings": {
     "gecko": {
-      "id": "poe2-floorwatch@local",
-      "strict_min_version": "115.0"
+      "id": "poe2-floorwatch@lordnoob404.dev",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
     }
   },
   "permissions": [
@@ -18,8 +23,10 @@
     "activeTab"
   ],
   "host_permissions": [
-    "https://www.pathofexile.com/*",
-    "https://www.pathofexile2.com/*",
+    "https://*.pathofexile.com/*",
+    "https://pathofexile.com/*",
+    "https://*.pathofexile2.com/*",
+    "https://pathofexile2.com/*",
     "http://127.0.0.1:8787/*"
   ],
   "background": {
@@ -36,8 +43,10 @@
   "content_scripts": [
     {
       "matches": [
-        "https://www.pathofexile.com/trade2/*",
-        "https://www.pathofexile2.com/trade*"
+        "https://*.pathofexile.com/trade2/*",
+        "https://pathofexile.com/trade2/*",
+        "https://*.pathofexile2.com/trade*",
+        "https://pathofexile2.com/trade*"
       ],
       "js": [
         "content.js"

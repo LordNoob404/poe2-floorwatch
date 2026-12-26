@@ -30,6 +30,11 @@ _MOD_BUCKETS: tuple[tuple[str, str], ...] = (
     ("mutated", "mutatedMods"),
 )
 
+_PSEUDO_BUCKETS: frozenset[str] = frozenset({"explicit", "implicit", "enchant"})
+_LOCAL_STAT_KEYS: tuple[str, ...] = ("dps", "pdps", "edps", "ar", "ev", "es", "aps", "crit")
+_ELE_RES_NAMES: tuple[str, ...] = ("fire", "cold", "lightning")
+_ATTR_NAMES: tuple[str, ...] = ("strength", "dexterity", "intelligence")
+
 
 def _to_float(val: Any) -> float | None:
     if val is None or isinstance(val, bool):
@@ -78,6 +83,88 @@ def _parse_has_buyout_fee(listing: dict[str, Any]) -> bool:
     if isinstance(method, str) and method.strip().lower() == "instant":
         return True
     return False
+
+
+def _parse_account_name(listing: dict[str, Any]) -> str | None:
+    account = listing.get("account")
+    if not isinstance(account, dict):
+        return None
+    name = account.get("name")
+    if isinstance(name, str):
+        stripped = name.strip()
+        if stripped:
+            return stripped
+    return None
+
+
+def _parse_fee_gold(listing: dict[str, Any]) -> int | None:
+    fee = listing.get("fee")
+    if isinstance(fee, dict):
+        amt = _to_float(fee.get("amount"))
+        if amt is not None and amt > 0:
+            return int(amt)
+        return None
+    if isinstance(fee, (int, float)) and not isinstance(fee, bool) and fee > 0:
+        return int(fee)
+    return None
+
+
+def _compute_pseudo_stats(
+    pseudo_hashes: set[str],
+    mod_values: dict[str, float],
+    mod_labels: dict[str, str],
+) -> dict[str, float]:
+    total_ele_res = 0.0
+    total_chaos_res = 0.0
+    total_attributes = 0.0
+
+    for h in pseudo_hashes:
+        val = mod_values.get(h)
+        if val is None or val == 0.0:
+            continue
+        label = mod_labels.get(h, "").lower()
+        if not label:
+            continue
+
+        # Resistances (skip maximum/penetration/exposure/reduction modifiers)
+        if (
+            "resistance" in label
+            and "maximum" not in label
+            and "penetrat" not in label
+            and "exposure" not in label
+            and "reduction" not in label
+            and "over" not in label
+            and "against" not in label
+        ):
+            if "all elemental resistances" in label:
+                total_ele_res += 3.0 * val
+            else:
+                ele_hits = sum(1 for ele in _ELE_RES_NAMES if ele in label)
+                if ele_hits > 0:
+                    total_ele_res += float(ele_hits) * val
+                if "chaos" in label:
+                    total_chaos_res += val
+
+        # Flat Attributes (skip requirements and percent/gem modifiers)
+        if "requirement" not in label and "%" not in label:
+            if "all attributes" in label:
+                total_attributes += 3.0 * val
+            else:
+                attr_hits = sum(
+                    1 for attr in _ATTR_NAMES if (f"to {attr}" in label or f"and {attr}" in label)
+                )
+                if attr_hits > 0:
+                    total_attributes += float(attr_hits) * val
+
+    total_all_res = total_ele_res + total_chaos_res
+    pseudo: dict[str, float] = {}
+    if total_ele_res != 0.0:
+        pseudo["total_ele_res"] = total_ele_res
+    if total_all_res != 0.0:
+        pseudo["total_all_res"] = total_all_res
+    if total_attributes != 0.0:
+        pseudo["total_attributes"] = total_attributes
+    return pseudo
 
 
 def _parse_rarity(item: dict[str, Any]) -> str:
@@ -171,27 +258,41 @@ def _parse_mod_line(
     if range_match:
         lo = float(range_match.group(1))
         hi = float(range_match.group(2))
-        value = (lo + hi) / 2.0
+        value: float | None = (lo + hi) / 2.0
         label = _RANGE_RE.sub("# to #", text)
         label = " ".join(label.split())
         return value, label
 
+    b_lo: float | None = None
+    b_hi: float | None = None
+    if bounds is not None:
+        b_lo, b_hi = (bounds[0], bounds[1]) if bounds[0] <= bounds[1] else (bounds[1], bounds[0])
+
     nums = _NUM_RE.findall(text)
     if not nums:
         value = None
-    elif len(nums) == 1 or bounds is None:
+    elif len(nums) == 1 or b_lo is None or b_hi is None:
         value = float(nums[0])
     else:
-        b_lo, b_hi = (bounds[0], bounds[1]) if bounds[0] <= bounds[1] else (bounds[1], bounds[0])
         vals = [float(n) for n in nums]
         inside_indices = [
             i for i, v in enumerate(vals) if (b_lo - 1e-9) <= v <= (b_hi + 1e-9)
         ]
+        if not inside_indices and b_hi < 0.0:
+            abs_lo, abs_hi = abs(b_hi), abs(b_lo)
+            inside_indices = [
+                i for i, v in enumerate(vals) if (abs_lo - 1e-9) <= v <= (abs_hi + 1e-9)
+            ]
         if inside_indices:
             # Prefer the last numeric token inside [b_lo, b_hi] (e.g., skips leading condition durations).
             value = vals[inside_indices[-1]]
         else:
             def _interval_dist(v: float) -> float:
+                if b_hi < 0.0 and v > 0.0:
+                    abs_lo, abs_hi = abs(b_hi), abs(b_lo)
+                    if abs_lo <= v <= abs_hi:
+                        return 0.0
+                    return min(abs(v - abs_lo), abs(v - abs_hi))
                 if v < b_lo:
                     return b_lo - v
                 if v > b_hi:
@@ -200,6 +301,17 @@ def _parse_mod_line(
 
             best_i = min(range(len(vals)), key=lambda i: (_interval_dist(vals[i]), -i))
             value = vals[best_i]
+
+    # Fix Bug #8: align unsigned "reduced" text with negative signed bounds (e.g. "12% reduced..." with [-20, -10]).
+    if (
+        value is not None
+        and value > 0.0
+        and b_lo is not None
+        and b_hi is not None
+        and b_hi < 0.0
+        and (abs(b_hi) - 1e-9) <= value <= (abs(b_lo) + 1e-9)
+    ):
+        value = -value
 
     label = _LABEL_NUM_RE.sub("#", text)
     label = " ".join(label.split())
@@ -277,11 +389,19 @@ class PoE2FeatureExtractor:
         age_hours = max(0.0, (now_dt - indexed_dt).total_seconds() / 3600.0)
 
         has_buyout_fee = _parse_has_buyout_fee(listing)
+        account_name = _parse_account_name(listing)
+        fee_gold = _parse_fee_gold(listing)
         rarity = _parse_rarity(item)
         corrupted = bool(item.get("corrupted", False))
 
         sockets = item.get("sockets")
         socket_count = len(sockets) if isinstance(sockets, list) else 0
+        socketed_items = item.get("socketedItems")
+        rune_mods = item.get("runeMods")
+        socketed_rune_count = max(
+            len(socketed_items) if isinstance(socketed_items, list) else 0,
+            len(rune_mods) if isinstance(rune_mods, list) else 0,
+        )
         quality = _parse_quality(item)
 
         raw_ilvl = item.get("ilvl")
@@ -308,6 +428,45 @@ class PoE2FeatureExtractor:
         enchant_entries = _parse_hash_entries(hashes_root.get("enchant"))
         enchant_hashes = [h for h, _ in enchant_entries]
 
+        rune_entries = _parse_hash_entries(hashes_root.get("rune"))
+        rune_mod_hashes: list[str] = []
+        seen_rune: set[str] = set()
+        for h, _ in rune_entries:
+            if h not in seen_rune:
+                seen_rune.add(h)
+                rune_mod_hashes.append(h)
+
+        local_stats: dict[str, float] = {}
+        for k in _LOCAL_STAT_KEYS:
+            val = _to_float(extended.get(k))
+            if val is not None and val > 0.0:
+                local_stats[k] = float(val)
+
+        affix_counts: dict[str, int] = {}
+        prefix_count = 0
+        suffix_count = 0
+        saw_tier = False
+        explicit_meta = mods_root.get("explicit")
+        if isinstance(explicit_meta, list):
+            for mod in explicit_meta:
+                if not isinstance(mod, dict):
+                    continue
+                tier = mod.get("tier")
+                if isinstance(tier, str):
+                    t = tier.strip().upper()
+                    if t.startswith("P"):
+                        prefix_count += 1
+                        saw_tier = True
+                    elif t.startswith("S"):
+                        suffix_count += 1
+                        saw_tier = True
+        if saw_tier or rarity == "rare":
+            affix_counts["prefix_count"] = prefix_count
+            affix_counts["suffix_count"] = suffix_count
+            if rarity == "rare":
+                affix_counts["open_prefixes"] = max(0, 3 - prefix_count)
+                affix_counts["open_suffixes"] = max(0, 3 - suffix_count)
+
         special_mod_counts = {
             "fractured": len(hashes_root.get("fractured") or []) if isinstance(hashes_root.get("fractured"), list) else 0,
             "desecrated": len(hashes_root.get("desecrated") or []) if isinstance(hashes_root.get("desecrated"), list) else 0,
@@ -319,6 +478,7 @@ class PoE2FeatureExtractor:
         mod_labels: dict[str, str] = {}
         explicit_stat_hashes: list[str] = []
         seen_explicit: set[str] = set()
+        pseudo_hashes: set[str] = set()
 
         for bucket, line_key in _MOD_BUCKETS:
             hash_entries = _parse_hash_entries(hashes_root.get(bucket))
@@ -373,6 +533,10 @@ class PoE2FeatureExtractor:
                 if bucket == "explicit" and stat_hash not in seen_explicit:
                     seen_explicit.add(stat_hash)
                     explicit_stat_hashes.append(stat_hash)
+                if bucket in _PSEUDO_BUCKETS:
+                    pseudo_hashes.add(stat_hash)
+
+        pseudo_stats = _compute_pseudo_stats(pseudo_hashes, mod_values, mod_labels)
 
         return ExtractedItem(
             listing_id=listing_id,
@@ -395,4 +559,11 @@ class PoE2FeatureExtractor:
             mod_bounds=mod_bounds,
             mod_labels=mod_labels,
             explicit_stat_hashes=explicit_stat_hashes,
+            account_name=account_name,
+            fee_gold=fee_gold,
+            socketed_rune_count=socketed_rune_count,
+            rune_mod_hashes=rune_mod_hashes,
+            local_stats=local_stats,
+            affix_counts=affix_counts,
+            pseudo_stats=pseudo_stats,
         )

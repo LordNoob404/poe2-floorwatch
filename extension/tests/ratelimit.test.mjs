@@ -276,3 +276,99 @@ test("bootstrapper clears activeBootstrapUrls even if response.json() throws", a
   assert.equal(activeBootstrapUrls.has(expectedUrl), false);
   assert.equal(activeBootstrapUrls.size, 0);
 });
+
+test("bootstrapper sends full all_result_ids alongside capped items in upload payload", async () => {
+  const allIds = Array.from({ length: 35 }, (_, i) => `id${i + 1}`);
+  let uploadedPayload = null;
+  activeBootstrapUrls.clear();
+
+  const pacer = new RateLimitPacer({
+    now: () => 1000,
+    sleep: async () => {},
+  });
+
+  const result = await startBootstrap({
+    searchId: "s3",
+    label: "Cap Test",
+    league: "Conquerors of Wraeclast",
+    origin: "https://www.pathofexile.com",
+    resultIds: [...allIds, "", null],
+    maxItems: 10,
+    pacer,
+    fetchFn: async (url, init) => {
+      if (url.includes("/api/trade2/fetch/")) {
+        const fetchedIds = url.split("/api/trade2/fetch/")[1].split("?")[0].split(",");
+        return {
+          ok: true,
+          status: 200,
+          headers: {},
+          json: async () => ({
+            result: fetchedIds.map((id) => ({ id })),
+          }),
+        };
+      }
+      if (url.includes("/api/watchlists/bootstrap")) {
+        uploadedPayload = JSON.parse(init.body);
+        return {
+          ok: true,
+          status: 200,
+          headers: {},
+          json: async () => ({
+            search_id: "s3",
+            ingested: uploadedPayload.items.length,
+            quarantined: 0,
+            model_mode: "pareto_only",
+            cv_mdape: null,
+          }),
+        };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+  });
+
+  assert.equal(result.status, "completed");
+  assert.ok(uploadedPayload);
+  assert.equal(uploadedPayload.items.length, 10);
+  assert.deepEqual(
+    uploadedPayload.items.map((item) => item.id),
+    allIds.slice(0, 10)
+  );
+  assert.equal(uploadedPayload.all_result_ids.length, 35);
+  assert.deepEqual(uploadedPayload.all_result_ids, allIds);
+});
+
+test("background URL patterns handle apex, www, locale subdomains, and /live distinction", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const { fileURLToPath } = require("node:url");
+  const testDir = path.dirname(fileURLToPath(import.meta.url));
+  const bgSource = fs.readFileSync(path.join(testDir, "..", "background.js"), "utf8");
+  const tabMatch = bgSource.match(/const SEARCH_TAB_RE = (\/.*\/i);/);
+  const apiMatch = bgSource.match(/const SEARCH_API_RE = (\/.*\/i);/);
+  assert.ok(tabMatch && apiMatch, "background.js regexes not found");
+
+  const searchTabRe = eval(tabMatch[1]);
+  const searchApiRe = eval(apiMatch[1]);
+
+  const cases = [
+    ["https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast/EB3jnpzzt5", "Conquerors%20of%20Wraeclast", "EB3jnpzzt5"],
+    ["https://pathofexile.com/trade2/search/poe2/Standard/AbC123", "Standard", "AbC123"],
+    ["https://br.pathofexile.com/trade2/search/poe2/Standard/XyZ987", "Standard", "XyZ987"],
+    ["https://www.pathofexile.com/trade2/search/poe2/Standard/AbC123/live", "Standard", "AbC123"],
+  ];
+  for (const [url, expLeague, expId] of cases) {
+    const m = url.match(searchTabRe);
+    assert.ok(m, `Expected SEARCH_TAB_RE to match ${url}`);
+    assert.equal(m[1], expLeague);
+    assert.equal(m[2], expId);
+  }
+
+  for (const apiUrl of [
+    "https://www.pathofexile.com/api/trade2/search/poe2/Conquerors%20of%20Wraeclast",
+    "https://pathofexile.com/api/trade2/search/poe2/Standard/AbC123",
+    "https://br.pathofexile.com/api/trade2/search/poe2/Standard",
+  ]) {
+    assert.ok(apiUrl.match(searchApiRe), `Expected SEARCH_API_RE to match ${apiUrl}`);
+  }
+  assert.ok(!bgSource.includes("directLive: true"), "directLive must never be hardcoded to true");
+});

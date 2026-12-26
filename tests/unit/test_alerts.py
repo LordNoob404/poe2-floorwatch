@@ -303,3 +303,33 @@ def test_app_js_syntax_check() -> None:
     assert app_js.exists()
     proc = subprocess.run(["node", "--check", str(app_js)], capture_output=True, text=True)
     assert proc.returncode == 0, f"node --check failed:\n{proc.stderr}"
+
+
+def test_discord_payload_v12_optional_fields() -> None:
+    hit_with = _make_hit(
+        3,
+        deal_score=87.6,
+        exalt_per_10k_gold=42.34,
+        weighted_roll_top_pct=1.84,
+    )
+    payload_with = AlertDispatcher.build_discord_payload(hit_with)
+    fields_with = payload_with["embeds"][0]["fields"]
+    field_map_with = {f["name"]: f["value"] for f in fields_with}
+
+    assert field_map_with["Deal Score"] == "88/100"
+    assert field_map_with["Ex / 10k Gold"] == "42.3 ex"
+    assert field_map_with["Weighted Roll"] == "Top 1.8%"
+    assert fields_with[-1]["name"] == "Bucket Key"
+
+    hit_without = _make_hit(
+        1,
+        deal_score=None,
+        exalt_per_10k_gold=None,
+        weighted_roll_top_pct=None,
+    )
+    payload_without = AlertDispatcher.build_discord_payload(hit_without)
+    field_map_without = {f["name"]: f["value"] for f in payload_without["embeds"][0]["fields"]}
+
+    assert "Deal Score" not in field_map_without
+    assert "Ex / 10k Gold" not in field_map_without
+    assert "Weighted Roll" not in field_map_without

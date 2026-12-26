@@ -23,13 +23,16 @@ _OUTLIER_TRIM_RATIO = 0.65
 class _ParsedListing:
     listing_id: str
     price_exalt: float
-    age_hours: float
+    indexed_ts: float | None
+    fallback_age_hours: float
     skill: int
     sock: int
     corr: bool
     primary_enc: str
     mod_values: dict[str, float]
     mod_bounds: dict[str, tuple[float, float]]
+    account_name: str | None = None
+    socketed_rune_count: int = 0
 
 
 def make_bucket_key(
@@ -62,11 +65,7 @@ def _load_features(listing: dict[str, Any]) -> dict[str, Any]:
     return listing
 
 
-def _parse_age_hours(
-    listing: dict[str, Any],
-    feats: dict[str, Any],
-    now: datetime | None = None,
-) -> float:
+def _parse_indexed_ts(listing: dict[str, Any], feats: dict[str, Any]) -> float | None:
     indexed = listing.get("indexed_at") or feats.get("indexed_at")
     if isinstance(indexed, str) and indexed.strip():
         text = indexed.strip()
@@ -76,19 +75,112 @@ def _parse_age_hours(
             dt = datetime.fromisoformat(text)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
-            now_dt = (
-                datetime.now(timezone.utc)
-                if now is None
-                else (now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc))
-            )
-            delta = (now_dt - dt.astimezone(timezone.utc)).total_seconds()
-            return max(0.0, delta / 3600.0)
+            return dt.astimezone(timezone.utc).timestamp()
         except ValueError:
             pass
+    return None
+
+
+def _parse_age_hours(
+    listing: dict[str, Any],
+    feats: dict[str, Any],
+    now: datetime | None = None,
+) -> float:
+    indexed_ts = _parse_indexed_ts(listing, feats)
+    if indexed_ts is not None:
+        now_dt = (
+            datetime.now(timezone.utc)
+            if now is None
+            else (now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc))
+        )
+        return max(0.0, (now_dt.timestamp() - indexed_ts) / 3600.0)
     age = feats.get("age_hours")
     if isinstance(age, (int, float)) and not isinstance(age, bool):
         return max(0.0, float(age))
     return 0.0
+
+
+def _live_age_hours(c: _ParsedListing, now_ts: float) -> float:
+    if c.indexed_ts is not None:
+        return max(0.0, (now_ts - c.indexed_ts) / 3600.0)
+    return c.fallback_age_hours
+
+
+def parse_listing_for_pareto(row: dict[str, Any]) -> _ParsedListing | None:
+    """Parse a listing dict into a reusable `_ParsedListing` with dynamic `indexed_ts`."""
+    if not isinstance(row, dict):
+        return None
+    raw_price = row.get("price_exalt")
+    if raw_price is None or isinstance(raw_price, bool):
+        return None
+    try:
+        price_exalt = float(raw_price)
+    except (TypeError, ValueError):
+        return None
+    if price_exalt <= 0.0:
+        return None
+
+    feats = _load_features(row)
+    row_id = str(row.get("listing_id") or feats.get("listing_id") or "")
+    indexed_ts = _parse_indexed_ts(row, feats)
+    raw_age = feats.get("age_hours")
+    fallback_age_hours = (
+        max(0.0, float(raw_age))
+        if isinstance(raw_age, (int, float)) and not isinstance(raw_age, bool)
+        else 0.0
+    )
+
+    skill = int(feats.get("granted_skill_level") or 0)
+    sock = int(feats.get("socket_count") or 0)
+    corr = bool(feats.get("corrupted", False))
+
+    raw_encs = feats.get("enchant_hashes")
+    enc_list = raw_encs if isinstance(raw_encs, list) else []
+    primary_enc = str(enc_list[0]) if enc_list else "none"
+
+    raw_mvals = feats.get("mod_values")
+    mod_values: dict[str, float] = {}
+    if isinstance(raw_mvals, dict):
+        for h, v in raw_mvals.items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                mod_values[str(h)] = float(v)
+
+    raw_acct = feats.get("account_name")
+    if not isinstance(raw_acct, str):
+        raw_acct = row.get("account_name")
+    account_name = raw_acct.strip() if isinstance(raw_acct, str) and raw_acct.strip() else None
+
+    socketed_rune_count = int(feats.get("socketed_rune_count") or 0)
+
+    return _ParsedListing(
+        listing_id=row_id,
+        price_exalt=price_exalt,
+        indexed_ts=indexed_ts,
+        fallback_age_hours=fallback_age_hours,
+        skill=skill,
+        sock=sock,
+        corr=corr,
+        primary_enc=primary_enc,
+        mod_values=mod_values,
+        mod_bounds=_coerce_bounds(feats.get("mod_bounds")),
+        account_name=account_name,
+        socketed_rune_count=socketed_rune_count,
+    )
+
+
+def _dedup_by_seller(selected: list[_ParsedListing]) -> list[_ParsedListing]:
+    """Keep only the lowest-priced listing per seller (`account_name`); keep anonymous listings."""
+    seen_sellers: set[str] = set()
+    deduped: list[_ParsedListing] = []
+    for c in selected:
+        if c.account_name:
+            key = c.account_name.strip().lower()
+            if key:
+                if key in seen_sellers:
+                    continue
+                seen_sellers.add(key)
+        deduped.append(c)
+    return deduped
 
 
 def _coerce_bounds(raw: Any) -> dict[str, tuple[float, float]]:
@@ -166,6 +258,13 @@ def find_pareto_floor(
     cand_enc = candidate.enchant_hashes[0] if candidate.enchant_hashes else "none"
     exact_key = make_bucket_key(cand_skill, cand_sock, cand_corr, candidate.enchant_hashes)
 
+    now_dt = (
+        datetime.now(timezone.utc)
+        if now is None
+        else (now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc))
+    )
+    now_ts = now_dt.timestamp()
+
     eligible: list[_ParsedListing] = []
     for row in active_listings:
         if row.get("fx_status") != "ok":
@@ -181,7 +280,7 @@ def find_pareto_floor(
             continue
 
         cached = row.get("_parsed_pareto") if isinstance(row, dict) else None
-        if isinstance(cached, _ParsedListing):
+        if isinstance(cached, _ParsedListing) and abs(cached.price_exalt - price_exalt) <= 1e-9:
             if candidate.listing_id and cached.listing_id == candidate.listing_id:
                 continue
             if cached.skill != cand_skill or cached.sock != cand_sock:
@@ -192,47 +291,26 @@ def find_pareto_floor(
             eligible.append(cached)
             continue
 
-        feats = _load_features(row)
-        row_id = str(row.get("listing_id") or feats.get("listing_id") or "")
-        if candidate.listing_id and row_id == candidate.listing_id:
+        parsed = parse_listing_for_pareto(row)
+        if parsed is None:
             continue
+        if isinstance(row, dict):
+            row["_parsed_pareto"] = parsed
 
+        if candidate.listing_id and parsed.listing_id == candidate.listing_id:
+            continue
         has_fee = row.get("has_buyout_fee")
-        if has_fee is None:
-            has_fee = feats.get("has_buyout_fee", False)
-        if instant_buyout_only and not bool(has_fee):
+        if instant_buyout_only and has_fee is not None and not bool(has_fee):
+            continue
+        if instant_buyout_only and has_fee is None:
+            feats = _load_features(row)
+            if not bool(feats.get("has_buyout_fee", False)):
+                continue
+
+        if parsed.skill != cand_skill or parsed.sock != cand_sock:
             continue
 
-        # Pre-filter on structural (skill, sock) BEFORE parsing mod_values and mod_bounds.
-        skill = int(feats.get("granted_skill_level") or 0)
-        sock = int(feats.get("socket_count") or 0)
-        if skill != cand_skill or sock != cand_sock:
-            continue
-
-        raw_encs = feats.get("enchant_hashes")
-        enc_list = raw_encs if isinstance(raw_encs, list) else []
-        primary_enc = str(enc_list[0]) if enc_list else "none"
-
-        raw_mvals = feats.get("mod_values")
-        mod_values: dict[str, float] = {}
-        if isinstance(raw_mvals, dict):
-            for h, v in raw_mvals.items():
-                if isinstance(v, (int, float)) and not isinstance(v, bool):
-                    mod_values[str(h)] = float(v)
-
-        eligible.append(
-            _ParsedListing(
-                listing_id=row_id,
-                price_exalt=price_exalt,
-                age_hours=_parse_age_hours(row, feats, now=now),
-                skill=skill,
-                sock=sock,
-                corr=bool(feats.get("corrupted", False)),
-                primary_enc=primary_enc,
-                mod_values=mod_values,
-                mod_bounds=_coerce_bounds(feats.get("mod_bounds")),
-            )
-        )
+        eligible.append(parsed)
 
     exact_comps = [
         c
@@ -384,9 +462,10 @@ def find_pareto_floor(
                     soft_matches.append(comp)
 
             if soft_matches:
-                recent_soft = [c for c in soft_matches if c.age_hours <= _RECENCY_HOURS]
+                recent_soft = [c for c in soft_matches if _live_age_hours(c, now_ts) <= _RECENCY_HOURS]
                 selected_soft = recent_soft if recent_soft else soft_matches
                 selected_soft.sort(key=lambda c: c.price_exalt)
+                selected_soft = _dedup_by_seller(selected_soft)
                 floor_val, trimmed = _robust_floor(selected_soft)
                 return {
                     "bucket_key": bucket_key,
@@ -408,9 +487,10 @@ def find_pareto_floor(
             "pareto_outlier_trimmed": False,
         }
 
-    recent = [c for c in dominating if c.age_hours <= _RECENCY_HOURS]
+    recent = [c for c in dominating if _live_age_hours(c, now_ts) <= _RECENCY_HOURS]
     selected = recent if recent else dominating
     selected.sort(key=lambda c: c.price_exalt)
+    selected = _dedup_by_seller(selected)
     floor_val, trimmed = _robust_floor(selected)
 
     return {

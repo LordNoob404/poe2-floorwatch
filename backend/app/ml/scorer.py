@@ -8,14 +8,22 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from app.features.percentiles import compute_roll_percentiles
+from app.features.percentiles import compute_roll_percentiles, compute_weighted_roll_percentile
 from app.ml.pareto import find_pareto_floor, make_bucket_key
-from app.ml.quantile_model import DEFAULT_MODELS_DIR, predict_model_floors, train_quantile_model
+from app.ml.quantile_model import DEFAULT_MODELS_DIR, predict_model_details, train_quantile_model
 from app.schemas import ExtractedItem, ModelDiagnostics, ScoredHit, WatchlistConfig
 
 
 def _now_utc_iso() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _clip01(val: float) -> float:
+    if val < 0.0:
+        return 0.0
+    if val > 1.0:
+        return 1.0
+    return val
 
 
 class FloorScorer:
@@ -40,6 +48,10 @@ class FloorScorer:
                 pass
         self._bundles[search_id] = None
         return None
+
+    def evict(self, search_id: str) -> None:
+        """Evict cached model bundle for a deleted watchlist."""
+        self._bundles.pop(search_id, None)
 
     def train(
         self,
@@ -83,6 +95,17 @@ class FloorScorer:
         )
         bundle = self._get_bundle(search_id)
         mode: Literal["dual", "pareto_only"] = "dual" if bundle is not None else "pareto_only"
+        mod_weights = bundle.get("mod_weights") if bundle is not None else None
+        weighted_roll_top_pct = (
+            compute_weighted_roll_percentile(
+                extracted,
+                mod_weights,
+                polarity_overrides=config.polarity_overrides,
+            )
+            if mod_weights
+            else None
+        )
+        fee_gold = extracted.fee_gold
 
         if fx_status != "ok" or listed_exalt is None:
             return ScoredHit(
@@ -100,6 +123,12 @@ class FloorScorer:
                 discount_pct=None,
                 abs_savings_exalt=None,
                 roll_top_pct=roll_top_pct,
+                weighted_roll_top_pct=weighted_roll_top_pct,
+                fee_gold=fee_gold,
+                expected_profit_exalt=None,
+                exalt_per_10k_gold=None,
+                deal_score=None,
+                bucket_sigma=None,
                 tier=0,
                 mode=mode,
                 bucket_key=bucket_key,
@@ -115,7 +144,6 @@ class FloorScorer:
                 alert_dispatched=False,
             )
 
-        mod_weights = bundle.get("mod_weights") if bundle is not None else None
         pareto = find_pareto_floor(
             extracted,
             active_listings,
@@ -125,9 +153,9 @@ class FloorScorer:
         )
         pareto_floor: float | None = pareto["pareto_floor_exalt"]
         if bundle is not None:
-            model_floor, model_median = predict_model_floors(bundle, extracted)
+            model_floor, model_median, bucket_sigma = predict_model_details(bundle, extracted)
         else:
-            model_floor, model_median = None, None
+            model_floor, model_median, bucket_sigma = None, None, None
 
         spread_ratio: float | None = None
         if model_floor is not None and model_median is not None and model_floor > 0.0 and model_median > 0.0:
@@ -147,15 +175,15 @@ class FloorScorer:
         snr_sigma: float | None = None
         tier = 0
 
-        oof_sigma = bundle.get("oof_sigma") if bundle is not None else None
+        sigma_for_snr = bucket_sigma if bucket_sigma is not None else (bundle.get("oof_sigma") if bundle is not None else None)
         if (
             effective_floor is not None
             and effective_floor > 0.0
             and listed_exalt > 0.0
-            and isinstance(oof_sigma, (int, float))
-            and oof_sigma > 0.0
+            and isinstance(sigma_for_snr, (int, float))
+            and sigma_for_snr > 0.0
         ):
-            snr_sigma = math.log(effective_floor / listed_exalt) / float(oof_sigma)
+            snr_sigma = math.log(effective_floor / listed_exalt) / float(sigma_for_snr)
 
         if effective_floor is not None and effective_floor > 0.0:
             abs_savings_exalt = effective_floor - listed_exalt
@@ -202,6 +230,26 @@ class FloorScorer:
             ):
                 tier = 1
 
+        expected_profit_exalt = (model_median - listed_exalt) if model_median is not None else None
+        exalt_per_10k_gold = (
+            (abs_savings_exalt / (fee_gold / 10000.0))
+            if abs_savings_exalt is not None and fee_gold is not None and fee_gold > 0
+            else None
+        )
+
+        deal_score: float | None = None
+        if effective_floor is not None and listed_exalt > 0.0:
+            s_disc = _clip01((discount_pct or 0.0) / 0.50) * 40.0
+            s_snr = _clip01((snr_sigma or 0.0) / 3.0) * 25.0
+            s_liq = (1.0 - _clip01(spread_ratio if spread_ratio is not None else 0.2)) * 15.0
+            roll_for_score = (
+                weighted_roll_top_pct
+                if weighted_roll_top_pct is not None
+                else (roll_top_pct if roll_top_pct is not None else 50.0)
+            )
+            s_roll = _clip01(1.0 - (roll_for_score / 100.0)) * 20.0
+            deal_score = round(min(100.0, max(0.0, s_disc + s_snr + s_liq + s_roll)), 1)
+
         return ScoredHit(
             listing_id=extracted.listing_id,
             search_id=search_id,
@@ -217,6 +265,12 @@ class FloorScorer:
             discount_pct=discount_pct,
             abs_savings_exalt=abs_savings_exalt,
             roll_top_pct=roll_top_pct,
+            weighted_roll_top_pct=weighted_roll_top_pct,
+            fee_gold=fee_gold,
+            expected_profit_exalt=expected_profit_exalt,
+            exalt_per_10k_gold=exalt_per_10k_gold,
+            deal_score=deal_score,
+            bucket_sigma=bucket_sigma,
             tier=tier,
             mode=mode,
             bucket_key=pareto["bucket_key"],

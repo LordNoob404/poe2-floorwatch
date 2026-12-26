@@ -20,3 +20,8 @@ backend/app/alerts/sounds/*.wav
 # OS artifacts
 .DS_Store
 Thumbs.db
+
+# Signed extension build artifacts
+web-ext-artifacts/
+*.xpi
+extension/.amo-upload-uuid

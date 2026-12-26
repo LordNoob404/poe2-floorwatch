@@ -11,6 +11,10 @@
   const searchIdEl = document.getElementById("search-id");
   const searchLeagueEl = document.getElementById("search-league");
   const searchCountEl = document.getElementById("search-count");
+  const noticeBanner = document.getElementById("notice-banner");
+  const noticeActions = document.getElementById("notice-actions");
+  const grantPermBtn = document.getElementById("grant-perm-btn");
+  const reloadTabBtn = document.getElementById("reload-tab-btn");
   const labelInput = document.getElementById("label-input");
   const capInput = document.getElementById("cap-input");
   const bootstrapBtn = document.getElementById("bootstrap-btn");
@@ -23,6 +27,8 @@
   const dashboardBtn = document.getElementById("dashboard-btn");
 
   let backendOnline = false;
+  let hasHostPermission = true;
+  let requiredOrigins = ["https://www.pathofexile.com/*", "http://127.0.0.1:8787/*"];
   let currentTabId = null;
   let currentSearch = null;
   let currentBootstrap = null;
@@ -42,8 +48,11 @@
 
   function updateButtons() {
     const active = Boolean(currentBootstrap && isBootstrapActive(currentBootstrap.status));
-    const canStart = backendOnline && Boolean(currentSearch && currentSearch.resultCount > 0) && !active;
-    bootstrapBtn.disabled = !canStart;
+    const hasSearch = Boolean(currentSearch);
+    const canTryBootstrap =
+      hasSearch &&
+      (currentSearch.resultCount > 0 || (!currentSearch.directLive && hasHostPermission));
+    bootstrapBtn.disabled = !(backendOnline && canTryBootstrap && !active);
     cancelBtn.disabled = !active;
   }
 
@@ -139,11 +148,61 @@
     updateButtons();
   }
 
+  function defaultLabelForSearch(search) {
+    if (search && typeof search.inferredLabel === "string" && search.inferredLabel.trim()) {
+      return search.inferredLabel.trim();
+    }
+    return `${(search && search.league) || "PoE2"} - ${(search && search.searchId) || ""}`;
+  }
+
+  function updateNoticeBanner(search, permOk) {
+    if (!noticeBanner) {
+      return;
+    }
+    let message = "";
+    let showGrant = false;
+    let showReload = false;
+
+    if (!permOk) {
+      message = "Site access for Path of Exile Trade is not granted yet. Click 'Grant Site Access', then reload the search tab.";
+      showGrant = true;
+    } else if (search && search.directLive && search.resultCount === 0) {
+      message = "Live Search tab detected (0 cached IDs). Open the regular search page once to capture IDs for bootstrap.";
+    } else if (search && search.resultCount === 0) {
+      message = "Search detected, but listing IDs haven't been captured yet (tab may have loaded before the extension). Click 'Reload Search Tab' or click Bootstrap to fetch them.";
+      showReload = true;
+    } else if (search && search.unbootstrapped) {
+      message = "Hits received for an unbootstrapped search. Click Bootstrap Watchlist to train the model.";
+    }
+
+    if (message) {
+      noticeBanner.textContent = message;
+      noticeBanner.classList.add("visible");
+    } else {
+      noticeBanner.textContent = "";
+      noticeBanner.classList.remove("visible");
+    }
+
+    if (noticeActions && grantPermBtn && reloadTabBtn) {
+      grantPermBtn.style.display = showGrant ? "block" : "none";
+      reloadTabBtn.style.display = showReload ? "block" : "none";
+      if (showGrant || showReload) {
+        noticeActions.classList.add("visible");
+      } else {
+        noticeActions.classList.remove("visible");
+      }
+    }
+  }
+
   async function loadTabState() {
     try {
       const state = await ext.runtime.sendMessage({ type: "GET_TAB_STATE" });
       currentTabId = state && state.tabId !== undefined ? state.tabId : null;
       currentSearch = state && state.search ? state.search : null;
+      hasHostPermission = state && state.hasHostPermission !== undefined ? Boolean(state.hasHostPermission) : true;
+      if (state && Array.isArray(state.requiredOrigins) && state.requiredOrigins.length > 0) {
+        requiredOrigins = state.requiredOrigins;
+      }
 
       if (currentSearch) {
         searchInfo.style.display = "grid";
@@ -157,12 +216,14 @@
             : String(currentSearch.resultCount);
 
         if (!labelInput.value.trim()) {
-          labelInput.value = `${currentSearch.league || "PoE2"} - ${currentSearch.searchId}`;
+          labelInput.value = defaultLabelForSearch(currentSearch);
         }
       } else {
         searchInfo.style.display = "none";
         searchEmpty.style.display = "block";
       }
+
+      updateNoticeBanner(currentSearch, hasHostPermission);
 
       if (state && state.bootstrap) {
         renderProgress(state.bootstrap);
@@ -170,6 +231,7 @@
     } catch (_) {
       searchInfo.style.display = "none";
       searchEmpty.style.display = "block";
+      updateNoticeBanner(null, true);
     }
     updateButtons();
   }
@@ -180,7 +242,7 @@
     }
     const maxItems = clampCapInput();
     capInput.value = String(maxItems);
-    const label = labelInput.value.trim() || `${currentSearch.league || "PoE2"} - ${currentSearch.searchId}`;
+    const label = labelInput.value.trim() || defaultLabelForSearch(currentSearch);
 
     bootstrapBtn.disabled = true;
     try {
@@ -232,6 +294,40 @@
   dashboardBtn.addEventListener("click", () => {
     ext.tabs.create({ url: BACKEND_BASE_URL });
   });
+
+  if (grantPermBtn) {
+    grantPermBtn.addEventListener("click", async () => {
+      try {
+        if (ext.permissions && typeof ext.permissions.request === "function") {
+          const granted = await ext.permissions.request({ origins: requiredOrigins });
+          if (granted) {
+            await loadTabState();
+          }
+        }
+      } catch (_) {}
+    });
+  }
+
+  if (reloadTabBtn) {
+    reloadTabBtn.addEventListener("click", async () => {
+      if (currentTabId === null) {
+        return;
+      }
+      reloadTabBtn.disabled = true;
+      reloadTabBtn.textContent = "Reloading...";
+      try {
+        await ext.runtime.sendMessage({ type: "RELOAD_TAB", tabId: currentTabId });
+        setTimeout(() => {
+          reloadTabBtn.disabled = false;
+          reloadTabBtn.textContent = "Reload Search Tab";
+          loadTabState();
+        }, 2500);
+      } catch (_) {
+        reloadTabBtn.disabled = false;
+        reloadTabBtn.textContent = "Reload Search Tab";
+      }
+    });
+  }
 
   if (ext.runtime && ext.runtime.onMessage) {
     ext.runtime.onMessage.addListener((message) => {

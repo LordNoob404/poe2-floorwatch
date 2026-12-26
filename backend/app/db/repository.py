@@ -6,12 +6,14 @@ import json
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from app.db.database import DEFAULT_DB_PATH, connect, init_db
+from app.db.database import DEFAULT_DB_PATH, connect, init_db, optimize_db
 from app.schemas import (
+    BucketDiagnostic,
+    DriftStatus,
     FXSnapshot,
     ModelDiagnostics,
     ModRollSummary,
@@ -24,6 +26,23 @@ from app.schemas import (
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _parse_utc_iso(value: str | None) -> datetime | None:
+    if not value or not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def _format_raw_price(price_amount: float | None, price_currency: str | None) -> str:
@@ -83,12 +102,31 @@ LEFT JOIN model_snapshots ms
 """
 
 
-def _row_to_watchlist_summary(row: sqlite3.Row) -> WatchlistSummary:
+def _row_to_watchlist_summary(
+    row: sqlite3.Row,
+    drift: DriftStatus | None = None,
+) -> WatchlistSummary:
     config_data = _parse_json_dict(row["config_json"])
     config = WatchlistConfig.model_validate(config_data)
     feature_schema = _parse_json_dict(row["model_feature_schema_json"])
     extra_raw = feature_schema.get("diagnostics_extra")
     extra = extra_raw if isinstance(extra_raw, dict) else {}
+
+    raw_buckets = extra.get("buckets")
+    buckets: list[BucketDiagnostic] = []
+    if isinstance(raw_buckets, list):
+        for b in raw_buckets:
+            if isinstance(b, dict):
+                try:
+                    buckets.append(BucketDiagnostic.model_validate(b))
+                except Exception:
+                    continue
+
+    raw_warnings = extra.get("negative_mod_warnings")
+    negative_mod_warnings = (
+        [str(w) for w in raw_warnings] if isinstance(raw_warnings, list) else []
+    )
+
     return WatchlistSummary(
         search_id=row["search_id"],
         label=row["label"],
@@ -107,6 +145,9 @@ def _row_to_watchlist_summary(row: sqlite3.Row) -> WatchlistSummary:
         oof_sigma=extra.get("oof_sigma"),
         model_sample_count=row["model_sample_count"],
         model_trained_at=row["model_trained_at"],
+        buckets=buckets,
+        drift=drift,
+        negative_mod_warnings=negative_mod_warnings,
     )
 
 
@@ -207,14 +248,28 @@ class Repository:
                 f"{_WATCHLIST_SELECT} WHERE w.search_id = ?",
                 (search_id,),
             ).fetchone()
-            return _row_to_watchlist_summary(row) if row is not None else None
+            if row is None:
+                return None
+            drift = self._compute_drift_status_conn(conn, search_id)
+            return _row_to_watchlist_summary(row, drift=drift)
 
     def list_watchlists(self) -> list[WatchlistSummary]:
         with self._lock, self._tx() as conn:
             rows = conn.execute(
                 f"{_WATCHLIST_SELECT} ORDER BY w.created_at DESC, w.search_id ASC"
             ).fetchall()
-            return [_row_to_watchlist_summary(r) for r in rows]
+            return [
+                _row_to_watchlist_summary(
+                    r,
+                    drift=self._compute_drift_status_conn(conn, r["search_id"]),
+                )
+                for r in rows
+            ]
+
+    def delete_watchlist(self, search_id: str) -> bool:
+        with self._lock, self._tx() as conn:
+            cur = conn.execute("DELETE FROM watchlists WHERE search_id = ?", (search_id,))
+            return cur.rowcount > 0
 
     def update_watchlist_config(
         self,
@@ -240,6 +295,10 @@ class Repository:
                 config.alert_on_passive = patch.alert_on_passive
             if patch.min_snr_sigma is not None:
                 config.min_snr_sigma = patch.min_snr_sigma
+            if patch.muted is not None:
+                config.muted = bool(patch.muted)
+            if patch.alert_cooldown_sec is not None:
+                config.alert_cooldown_sec = max(0, int(patch.alert_cooldown_sec))
 
             new_label = patch.label if patch.label is not None else existing["label"]
             new_buyout = (
@@ -264,7 +323,10 @@ class Repository:
                 f"{_WATCHLIST_SELECT} WHERE w.search_id = ?",
                 (search_id,),
             ).fetchone()
-            return _row_to_watchlist_summary(row) if row is not None else None
+            if row is None:
+                return None
+            drift = self._compute_drift_status_conn(conn, search_id)
+            return _row_to_watchlist_summary(row, drift=drift)
 
     def update_watchlist_bootstrap_stats(
         self,
@@ -355,8 +417,8 @@ class Repository:
                 ON CONFLICT(search_id, listing_id) DO UPDATE SET
                     indexed_at = excluded.indexed_at,
                     last_seen_at = excluded.last_seen_at,
-                    gone_at = excluded.gone_at,
-                    estimated_sold = excluded.estimated_sold,
+                    gone_at = NULL,
+                    estimated_sold = 0,
                     price_amount = excluded.price_amount,
                     price_currency = excluded.price_currency,
                     price_exalt = excluded.price_exalt,
@@ -369,6 +431,113 @@ class Repository:
                 params,
             )
         return len(params)
+
+    def mark_missing_listings_gone(
+        self,
+        search_id: str,
+        present_ids: set[str],
+        gone_at: str,
+        sold_window_hours: float = 6.0,
+    ) -> tuple[int, int]:
+        """Mark previously active listings absent from present_ids as gone.
+
+        Listings disappearing within sold_window_hours of first_seen_at are
+        flagged estimated_sold=1. Returns (marked_gone, estimated_sold_count).
+        """
+        gone_dt = _parse_utc_iso(gone_at)
+        updates: list[tuple[str, int, str, str]] = []
+        estimated_sold_count = 0
+
+        with self._lock, self._tx() as conn:
+            rows = conn.execute(
+                """
+                SELECT listing_id, first_seen_at
+                FROM listings
+                WHERE search_id = ? AND gone_at IS NULL
+                """,
+                (search_id,),
+            ).fetchall()
+
+            for r in rows:
+                lid = str(r["listing_id"])
+                if lid in present_ids:
+                    continue
+                first_dt = _parse_utc_iso(r["first_seen_at"])
+                est_sold = 0
+                if gone_dt is not None and first_dt is not None:
+                    elapsed_hours = (gone_dt - first_dt).total_seconds() / 3600.0
+                    if elapsed_hours <= sold_window_hours:
+                        est_sold = 1
+                        estimated_sold_count += 1
+                updates.append((gone_at, est_sold, search_id, lid))
+
+            if updates:
+                conn.executemany(
+                    """
+                    UPDATE listings
+                    SET gone_at = ?, estimated_sold = ?
+                    WHERE search_id = ? AND listing_id = ?
+                    """,
+                    updates,
+                )
+
+        return len(updates), estimated_sold_count
+
+    def get_training_listings(
+        self,
+        search_id: str,
+        instant_buyout_only: bool = True,
+        max_age_hours: float = 336.0,
+        include_raw: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Return active + estimated_sold listings eligible for model training."""
+        raw_col = ", raw_json" if include_raw else ""
+        query = f"""
+            SELECT
+                listing_id, search_id, indexed_at, first_seen_at, last_seen_at,
+                gone_at, estimated_sold,
+                price_amount, price_currency, price_exalt, fx_status,
+                has_buyout_fee, source, features_json{raw_col}
+            FROM listings
+            WHERE search_id = ?
+              AND fx_status = 'ok'
+              AND price_exalt IS NOT NULL
+              AND (gone_at IS NULL OR estimated_sold = 1)
+        """
+        if instant_buyout_only:
+            query += " AND has_buyout_fee = 1"
+        query += " ORDER BY last_seen_at DESC"
+
+        with self._lock, self._tx() as conn:
+            rows = conn.execute(query, (search_id,)).fetchall()
+
+        now_dt = datetime.now(timezone.utc)
+        results: list[dict[str, Any]] = []
+        for r in rows:
+            ts = _parse_utc_iso(r["indexed_at"]) or _parse_utc_iso(r["last_seen_at"])
+            if max_age_hours is not None and ts is not None:
+                if (now_dt - ts).total_seconds() / 3600.0 > max_age_hours:
+                    continue
+            results.append(
+                {
+                    "listing_id": r["listing_id"],
+                    "search_id": r["search_id"],
+                    "indexed_at": r["indexed_at"],
+                    "first_seen_at": r["first_seen_at"],
+                    "last_seen_at": r["last_seen_at"],
+                    "gone_at": r["gone_at"],
+                    "estimated_sold": bool(r["estimated_sold"]),
+                    "price_amount": r["price_amount"],
+                    "price_currency": r["price_currency"],
+                    "price_exalt": r["price_exalt"],
+                    "fx_status": r["fx_status"],
+                    "has_buyout_fee": bool(r["has_buyout_fee"]),
+                    "source": r["source"],
+                    "features": _parse_json_dict(r["features_json"]),
+                    "raw": (_parse_json_dict(r["raw_json"]) if r["raw_json"] else None) if include_raw else None,
+                }
+            )
+        return results
 
     def get_active_listings(
         self,
@@ -472,12 +641,17 @@ class Repository:
 
     def save_model_snapshot(self, search_id: str, diagnostics: ModelDiagnostics) -> int:
         schema_to_store = dict(diagnostics.feature_schema) if diagnostics.feature_schema else {}
-        schema_to_store["diagnostics_extra"] = {
-            "cv_coverage": diagnostics.cv_coverage,
-            "cv_skill_score": diagnostics.cv_skill_score,
-            "oof_sigma": diagnostics.oof_sigma,
-            "cal_shift_log": diagnostics.cal_shift_log,
-        }
+        existing_extra = schema_to_store.get("diagnostics_extra")
+        merged_extra = dict(existing_extra) if isinstance(existing_extra, dict) else {}
+        merged_extra.update(
+            {
+                "cv_coverage": diagnostics.cv_coverage,
+                "cv_skill_score": diagnostics.cv_skill_score,
+                "oof_sigma": diagnostics.oof_sigma,
+                "cal_shift_log": diagnostics.cal_shift_log,
+            }
+        )
+        schema_to_store["diagnostics_extra"] = merged_extra
         with self._lock, self._tx() as conn:
             cur = conn.execute(
                 """
@@ -601,6 +775,12 @@ class Repository:
             "fx_status": hit.fx_status,
             "model_median_exalt": hit.model_median_exalt,
             "spread_ratio": hit.spread_ratio,
+            "weighted_roll_top_pct": hit.weighted_roll_top_pct,
+            "fee_gold": hit.fee_gold,
+            "expected_profit_exalt": hit.expected_profit_exalt,
+            "exalt_per_10k_gold": hit.exalt_per_10k_gold,
+            "deal_score": hit.deal_score,
+            "bucket_sigma": hit.bucket_sigma,
             "pareto_soft": hit.pareto_soft,
             "pareto_outlier_trimmed": hit.pareto_outlier_trimmed,
             "snr_sigma": hit.snr_sigma,
@@ -646,13 +826,17 @@ class Repository:
         with self._lock, self._tx() as conn:
             cur = conn.execute(
                 """
-                INSERT OR IGNORE INTO live_events (
+                INSERT INTO live_events (
                     search_id, listing_id, item_name, received_at,
                     price_amount, price_currency, listed_exalt,
                     pareto_floor_exalt, model_floor_exalt, effective_floor_exalt,
                     discount_pct, abs_savings_exalt, roll_top_pct,
                     tier, alert_dispatched, explanation_json
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(search_id, listing_id, price_amount, price_currency) DO UPDATE SET
+                    alert_dispatched = MAX(live_events.alert_dispatched, excluded.alert_dispatched),
+                    received_at = excluded.received_at,
+                    explanation_json = excluded.explanation_json
                 """,
                 params,
             )
@@ -662,7 +846,7 @@ class Repository:
         self,
         records: list[tuple[ScoredHit, float | None, str | None, bool]],
     ) -> int:
-        """Batch INSERT OR IGNORE live events in a single transaction."""
+        """Batch upsert live events in a single transaction without alert-dedup loss."""
         if not records:
             return 0
         params = [
@@ -677,13 +861,17 @@ class Repository:
         with self._lock, self._tx() as conn:
             cur = conn.executemany(
                 """
-                INSERT OR IGNORE INTO live_events (
+                INSERT INTO live_events (
                     search_id, listing_id, item_name, received_at,
                     price_amount, price_currency, listed_exalt,
                     pareto_floor_exalt, model_floor_exalt, effective_floor_exalt,
                     discount_pct, abs_savings_exalt, roll_top_pct,
                     tier, alert_dispatched, explanation_json
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(search_id, listing_id, price_amount, price_currency) DO UPDATE SET
+                    alert_dispatched = MAX(live_events.alert_dispatched, excluded.alert_dispatched),
+                    received_at = excluded.received_at,
+                    explanation_json = excluded.explanation_json
                 """,
                 params,
             )
@@ -751,6 +939,12 @@ class Repository:
                     discount_pct=r["discount_pct"],
                     abs_savings_exalt=r["abs_savings_exalt"],
                     roll_top_pct=r["roll_top_pct"],
+                    weighted_roll_top_pct=exp.get("weighted_roll_top_pct"),
+                    fee_gold=exp.get("fee_gold"),
+                    expected_profit_exalt=exp.get("expected_profit_exalt"),
+                    exalt_per_10k_gold=exp.get("exalt_per_10k_gold"),
+                    deal_score=exp.get("deal_score"),
+                    bucket_sigma=exp.get("bucket_sigma"),
                     tier=int(r["tier"]),
                     mode=mode,
                     bucket_key=str(exp.get("bucket_key") or ""),
@@ -768,6 +962,91 @@ class Repository:
                 )
             )
         return hits
+
+    def _compute_drift_status_conn(
+        self,
+        conn: sqlite3.Connection,
+        search_id: str,
+        window: int = 40,
+    ) -> DriftStatus:
+        lim = max(1, int(window))
+        rows = conn.execute(
+            """
+            SELECT listed_exalt, model_floor_exalt, explanation_json
+            FROM live_events
+            WHERE search_id = ?
+              AND listed_exalt IS NOT NULL
+              AND model_floor_exalt IS NOT NULL
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (search_id, lim * 3),
+        ).fetchall()
+
+        valid: list[tuple[float, float]] = []
+        for r in rows:
+            exp = _parse_json_dict(r["explanation_json"])
+            if exp.get("fx_status", "ok") != "ok":
+                continue
+            valid.append((float(r["listed_exalt"]), float(r["model_floor_exalt"])))
+            if len(valid) >= lim:
+                break
+
+        sample_count = len(valid)
+        if sample_count < 15:
+            return DriftStatus(
+                sample_count=sample_count,
+                below_p20_rate=None,
+                drifted=False,
+                reason=None,
+            )
+
+        below_count = sum(1 for listed, floor in valid if listed <= floor)
+        rate = below_count / sample_count
+        if rate > 0.45:
+            return DriftStatus(
+                sample_count=sample_count,
+                below_p20_rate=round(rate, 4),
+                drifted=True,
+                reason=(
+                    f"{rate * 100:.0f}% of recent {sample_count} hits are at/below P20 floor "
+                    "(expected ~20%); market may have dropped."
+                ),
+            )
+        if rate < 0.05:
+            return DriftStatus(
+                sample_count=sample_count,
+                below_p20_rate=round(rate, 4),
+                drifted=True,
+                reason=(
+                    f"Only {rate * 100:.0f}% of recent {sample_count} hits are at/below P20 floor "
+                    "(expected ~20%); market may have risen."
+                ),
+            )
+        return DriftStatus(
+            sample_count=sample_count,
+            below_p20_rate=round(rate, 4),
+            drifted=False,
+            reason=None,
+        )
+
+    def compute_drift_status(self, search_id: str, window: int = 40) -> DriftStatus:
+        """Compute rolling live-hit coverage drift against the P20 floor."""
+        with self._lock, self._tx() as conn:
+            return self._compute_drift_status_conn(conn, search_id, window=window)
+
+    def prune_old_events(self, max_age_days: int = 30) -> int:
+        """Delete live_events older than max_age_days and run PRAGMA optimize."""
+        days = max(1, int(max_age_days))
+        cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        with self._lock, self._tx() as conn:
+            cur = conn.execute(
+                "DELETE FROM live_events WHERE received_at < ?",
+                (cutoff_iso,),
+            )
+            deleted = int(cur.rowcount) if cur.rowcount is not None and cur.rowcount >= 0 else 0
+            optimize_db(conn)
+            return deleted
 
     # ------------------------------------------------------------------
     # FX Rates

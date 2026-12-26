@@ -186,9 +186,10 @@
 
     const safeOrigin = normalizeOrigin(origin);
     const cap = clampMaxItems(maxItems);
-    const ids = Array.isArray(resultIds)
-      ? resultIds.filter((id) => typeof id === "string" && id.length > 0).slice(0, cap)
+    const allResultIds = Array.isArray(resultIds)
+      ? resultIds.filter((id) => typeof id === "string" && id.length > 0)
       : [];
+    const ids = allResultIds.slice(0, cap);
     const chunks = chunkArray(ids, CHUNK_SIZE);
 
     const state = {
@@ -367,6 +368,7 @@
           search_url: searchUrl || `${safeOrigin}/trade2/search/poe2/${encodeURIComponent(state.league)}/${encodeURIComponent(searchId)}`,
           instant_buyout_only: Boolean(instantBuyoutOnly),
           items: collectedItems,
+          all_result_ids: allResultIds,
         };
 
         const result = await postBootstrap(payload, doFetch);

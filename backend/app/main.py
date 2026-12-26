@@ -60,6 +60,12 @@ def create_app(
         app.state.active_cache = {}
         app.state.bg_tasks = set()
         app.state.fx_refresh_tasks = {}
+        app.state.last_watchlist_alert_ts = {}
+
+        try:
+            repo.prune_old_events(30)
+        except Exception as exc:  # pragma: no cover - defensive guard
+            logger.warning("Startup event prune skipped: %s", exc)
 
         refresh_task: asyncio.Task[Any] | None = None
         if enable_startup_fx_refresh:
@@ -116,7 +122,7 @@ def create_app(
         ],
         allow_origin_regex=r"^moz-extension://[0-9a-zA-Z\-]+$",
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "Accept"],
     )
 

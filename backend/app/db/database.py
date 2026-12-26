@@ -58,6 +58,9 @@ CREATE TABLE IF NOT EXISTS listings (
 CREATE INDEX IF NOT EXISTS idx_listings_search_fx
     ON listings (search_id, fx_status, has_buyout_fee);
 
+CREATE INDEX IF NOT EXISTS idx_listings_search_gone
+    ON listings (search_id, gone_at, estimated_sold);
+
 CREATE TABLE IF NOT EXISTS model_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     search_id TEXT NOT NULL,
@@ -134,3 +137,8 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> Path:
         with get_connection(path) as conn:
             conn.executescript(SCHEMA_SQL)
     return path
+
+
+def optimize_db(conn: sqlite3.Connection) -> None:
+    """Run SQLite PRAGMA optimize to keep query planner statistics fresh."""
+    conn.execute("PRAGMA optimize;")

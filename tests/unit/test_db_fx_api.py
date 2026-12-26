@@ -109,6 +109,10 @@ class MockScorer:
         self.last_config: WatchlistConfig | None = None
         self.last_train_listings: list[dict[str, Any]] = []
         self.last_score_comparables: list[dict[str, Any]] = []
+        self.evicted_ids: list[str] = []
+
+    def evict(self, search_id: str) -> None:
+        self.evicted_ids.append(search_id)
 
     def train(
         self,
@@ -273,6 +277,7 @@ def test_db_init_wal_fk_and_idempotency(tmp_path: Path) -> None:
             ).fetchall()
         }
         assert "idx_listings_search_fx" in indexes
+        assert "idx_listings_search_gone" in indexes
         assert "idx_live_events_dedup" in indexes
         assert "idx_live_events_feed" in indexes
 
@@ -534,8 +539,8 @@ def test_repository_listings_and_events_roundtrip(tmp_path: Path) -> None:
         alert_dispatched=True,
     )
     assert repo.save_live_event(hit, 2, "divine", alert_dispatched=True) is True
-    # Duplicate INSERT OR IGNORE must return False and not raise
-    assert repo.save_live_event(hit, 2, "divine", alert_dispatched=True) is False
+    # Duplicate ON CONFLICT DO UPDATE updates in place without creating a second row
+    assert repo.save_live_event(hit, 2, "divine", alert_dispatched=False) is True
     assert repo.get_last_alerted_price("s1", "l1") == pytest.approx(702.0)
 
     events = repo.list_events(search_id="s1", min_tier=2, limit=10)
@@ -999,9 +1004,9 @@ def test_v11_scored_hit_fields_roundtrip_and_batch_dedup(tmp_path: Path) -> None
     inserted = repo.save_live_events([(hit, 100.0, "exalted", True)])
     assert inserted == 1
 
-    # Duplicate ignored
-    inserted_dup = repo.save_live_events([(hit, 100.0, "exalted", True)])
-    assert inserted_dup == 0
+    # Duplicate updates in place without creating a second row or clearing alert_dispatched
+    updated = repo.save_live_events([(hit, 100.0, "exalted", False)])
+    assert updated == 1
 
     events = repo.list_events(search_id="s1")
     assert len(events) == 1
@@ -1072,3 +1077,424 @@ def test_bootstrap_renormalizes_stored_listings_on_fx_change(tmp_path: Path) -> 
         by_id = {row["listing_id"]: row for row in scorer.last_train_listings}
         assert by_id["old_div"]["price_exalt"] == pytest.approx(900.0)
         assert by_id["new_ex"]["price_exalt"] == pytest.approx(100.0)
+
+
+# ---------------------------------------------------------------------------
+# 7. V1.2 / V1.3 Enhancement Tests
+# ---------------------------------------------------------------------------
+
+
+def test_v12_passive_then_live_dedup_upgrades_and_suppresses_realert(tmp_path: Path) -> None:
+    app, repo, scorer, alerts, sse_bus = _build_test_app(tmp_path)
+
+    with TestClient(app) as client:
+        client.post(
+            "/api/watchlists/bootstrap",
+            json={
+                "search_id": "dedup12",
+                "label": "Dedup Test",
+                "league": LEAGUE,
+                "search_url": "https://example.com/dedup12",
+                "instant_buyout_only": True,
+                "items": [_make_entry("b1", 200, "exalted")],
+            },
+        )
+        scorer.tier_by_id["p_to_l"] = 2
+
+        # 1. Passive hit arrives first -> saved with alert_dispatched=0
+        r_passive = client.post(
+            "/api/watchlists/dedup12/live-hit",
+            json={
+                "league": LEAGUE,
+                "search_url": "https://example.com/dedup12",
+                "source": "passive",
+                "items": [_make_entry("p_to_l", 100, "exalted")],
+            },
+        )
+        assert r_passive.status_code == 200
+        assert r_passive.json()["results"][0]["alert_dispatched"] is False
+        assert len(alerts.dispatched_hits) == 0
+
+        # 2. Same listing/price arrives via live -> alerts AND upgrades alert_dispatched 0 -> 1
+        r_live1 = client.post(
+            "/api/watchlists/dedup12/live-hit",
+            json={
+                "league": LEAGUE,
+                "search_url": "https://example.com/dedup12",
+                "source": "live",
+                "items": [_make_entry("p_to_l", 100, "exalted")],
+            },
+        )
+        assert r_live1.status_code == 200
+        assert r_live1.json()["results"][0]["alert_dispatched"] is True
+        assert len(alerts.dispatched_hits) == 1
+        assert repo.get_last_alerted_price("dedup12", "p_to_l") == pytest.approx(100.0)
+
+        # 3. Same listing/price arrives via live again -> MUST NOT re-alert!
+        r_live2 = client.post(
+            "/api/watchlists/dedup12/live-hit",
+            json={
+                "league": LEAGUE,
+                "search_url": "https://example.com/dedup12",
+                "source": "live",
+                "items": [_make_entry("p_to_l", 100, "exalted")],
+            },
+        )
+        assert r_live2.status_code == 200
+        assert r_live2.json()["results"][0]["alert_dispatched"] is False
+        assert len(alerts.dispatched_hits) == 1
+
+        # Only one row exists in live_events and its alert_dispatched remains True
+        events = repo.list_events(search_id="dedup12")
+        assert len(events) == 1
+        assert events[0].alert_dispatched is True
+        assert events[0].source == "live"
+
+
+def test_v12_disappearance_sold_tracking_and_reappear(tmp_path: Path) -> None:
+    app, repo, scorer, alerts, sse_bus = _build_test_app(tmp_path)
+    now = datetime.now(timezone.utc)
+    recent_iso = (now - timedelta(hours=2)).isoformat()
+    old_seen_iso = (now - timedelta(hours=12)).isoformat()
+    stale_idx_iso = (now - timedelta(hours=400)).isoformat()
+
+    with TestClient(app) as client:
+        # Bootstrap seeds b1 (recent), b2 (will be aged first_seen_at > 6h), b3 (stays), b4 (stale indexed_at)
+        b4 = _make_entry("b4", 100, "exalted")
+        b4["listing"]["indexed"] = stale_idx_iso
+        client.post(
+            "/api/watchlists/bootstrap",
+            json={
+                "search_id": "gone_test",
+                "label": "Gone Test",
+                "league": LEAGUE,
+                "search_url": "https://example.com/gone_test",
+                "instant_buyout_only": True,
+                "items": [
+                    _make_entry("b1", 100, "exalted"),
+                    _make_entry("b2", 110, "exalted"),
+                    _make_entry("b3", 120, "exalted"),
+                    b4,
+                ],
+            },
+        )
+
+        # Backdate b1 first_seen_at to 2h ago (<=6h -> estimated_sold=1) and b2 to 12h ago (>6h -> estimated_sold=0)
+        with repo._lock, repo._tx() as conn:
+            conn.execute(
+                "UPDATE listings SET first_seen_at = ? WHERE search_id = 'gone_test' AND listing_id = 'b1'",
+                (recent_iso,),
+            )
+            conn.execute(
+                "UPDATE listings SET first_seen_at = ? WHERE search_id = 'gone_test' AND listing_id = 'b2'",
+                (old_seen_iso,),
+            )
+
+        # Second bootstrap reports all_result_ids=["b3"] so b1, b2, b4 are missing
+        client.post(
+            "/api/watchlists/bootstrap",
+            json={
+                "search_id": "gone_test",
+                "label": "Gone Test",
+                "league": LEAGUE,
+                "search_url": "https://example.com/gone_test",
+                "instant_buyout_only": True,
+                "items": [_make_entry("b3", 120, "exalted")],
+                "all_result_ids": ["b3"],
+            },
+        )
+
+        # active_cache only contains active (non-gone) b3
+        assert set(app.state.active_cache["gone_test"].keys()) == {"b3"}
+
+        # get_training_listings includes b3 (active) + b1 (estimated_sold=True); excludes b2 (gone>6h) and b4 (stale)
+        train_rows = {r["listing_id"]: r for r in repo.get_training_listings("gone_test")}
+        assert set(train_rows.keys()) == {"b1", "b3"}
+        assert train_rows["b1"]["estimated_sold"] is True
+        assert train_rows["b1"]["gone_at"] is not None
+        assert train_rows["b3"]["estimated_sold"] is False
+        assert train_rows["b3"]["gone_at"] is None
+
+        # Verify scorer.train received b1 with estimated_sold=True
+        trained_ids = {r["listing_id"] for r in scorer.last_train_listings}
+        assert trained_ids == {"b1", "b3"}
+
+        # When b2 reappears on upsert, gone_at resets to NULL and estimated_sold resets to 0
+        repo.upsert_listing(
+            "gone_test",
+            {
+                "listing_id": "b2",
+                "indexed_at": recent_iso,
+                "price_amount": 110,
+                "price_currency": "exalted",
+                "price_exalt": 110.0,
+                "fx_status": "ok",
+                "has_buyout_fee": True,
+            },
+        )
+        active_ids = {r["listing_id"] for r in repo.get_active_listings("gone_test", include_raw=False)}
+        assert active_ids == {"b2", "b3"}
+        train_after = {r["listing_id"]: r for r in repo.get_training_listings("gone_test")}
+        assert train_after["b2"]["gone_at"] is None
+        assert train_after["b2"]["estimated_sold"] is False
+
+
+def test_v12_per_watchlist_mute_cooldown_and_structured_404(tmp_path: Path) -> None:
+    app, repo, scorer, alerts, sse_bus = _build_test_app(tmp_path)
+
+    with TestClient(app) as client:
+        # Unbootstrapped live-hit returns structured 404 detail
+        missing = client.post(
+            "/api/watchlists/unbootstrapped/live-hit",
+            json={"league": LEAGUE, "search_url": "https://example.com", "items": []},
+        )
+        assert missing.status_code == 404
+        assert missing.json()["detail"]["code"] == "watchlist_not_found"
+        assert missing.json()["detail"]["search_id"] == "unbootstrapped"
+
+        client.post(
+            "/api/watchlists/bootstrap",
+            json={
+                "search_id": "cool",
+                "label": "Cooldown Test",
+                "league": LEAGUE,
+                "search_url": "https://example.com/cool",
+                "items": [_make_entry("b1", 200, "exalted")],
+            },
+        )
+
+        # Negative cooldown clamps to 0
+        p0 = client.patch("/api/watchlists/cool/config", json={"alert_cooldown_sec": -10, "muted": True})
+        assert p0.status_code == 200
+        assert p0.json()["config"]["alert_cooldown_sec"] == 0
+        assert p0.json()["config"]["muted"] is True
+
+        # Muted watchlist suppresses alerts
+        scorer.tier_by_id["m1"] = 3
+        rm = client.post(
+            "/api/watchlists/cool/live-hit",
+            json={"league": LEAGUE, "search_url": "https://example.com", "items": [_make_entry("m1", 80, "exalted")]},
+        )
+        assert rm.json()["results"][0]["alert_dispatched"] is False
+        assert len(alerts.dispatched_hits) == 0
+
+        # Unmute and set 60s cooldown
+        client.patch("/api/watchlists/cool/config", json={"muted": False, "alert_cooldown_sec": 60})
+        scorer.tier_by_id["c1"] = 2
+        scorer.tier_by_id["c2"] = 2
+
+        rc1 = client.post(
+            "/api/watchlists/cool/live-hit",
+            json={"league": LEAGUE, "search_url": "https://example.com", "items": [_make_entry("c1", 90, "exalted")]},
+        )
+        assert rc1.json()["results"][0]["alert_dispatched"] is True
+        assert len(alerts.dispatched_hits) == 1
+
+        # Second distinct hit inside cooldown window is suppressed
+        rc2 = client.post(
+            "/api/watchlists/cool/live-hit",
+            json={"league": LEAGUE, "search_url": "https://example.com", "items": [_make_entry("c2", 85, "exalted")]},
+        )
+        assert rc2.json()["results"][0]["alert_dispatched"] is False
+        assert len(alerts.dispatched_hits) == 1
+
+
+def test_v12_retrain_delete_simulate_and_prune_endpoints(tmp_path: Path) -> None:
+    app, repo, scorer, alerts, sse_bus = _build_test_app(tmp_path)
+    sub_queue = sse_bus.subscribe()
+
+    with TestClient(app) as client:
+        client.post(
+            "/api/watchlists/bootstrap",
+            json={
+                "search_id": "life",
+                "label": "Lifecycle Test",
+                "league": LEAGUE,
+                "search_url": "https://example.com/life",
+                "items": [_make_entry("b1", 100, "exalted"), _make_entry("b2", 150, "exalted")],
+            },
+        )
+        # Drain initial bootstrap_done
+        sub_queue.get_nowait()
+
+        # Retrain
+        rt = client.post("/api/watchlists/life/retrain")
+        assert rt.status_code == 200
+        rt_body = rt.json()
+        assert rt_body["search_id"] == "life"
+        assert rt_body["sample_count"] == 2
+        assert rt_body["model_mode"] == "dual"
+        assert rt_body["cv_skill_score"] == pytest.approx(0.24)
+        assert sub_queue.get_nowait()["event"] == "bootstrap_done"
+        assert client.post("/api/watchlists/missing/retrain").status_code == 404
+
+        # Seed events for simulate + prune
+        now = datetime.now(timezone.utc)
+        old_ts = (now - timedelta(days=45)).isoformat()
+        fresh_ts = now.isoformat()
+        hit_big = ScoredHit(
+            listing_id="sim1",
+            search_id="life",
+            item_name="Big Deal",
+            base_type="Chain Mail",
+            listed_raw="50 exalted",
+            listed_exalt=50.0,
+            pareto_floor_exalt=None,
+            model_floor_exalt=100.0,
+            effective_floor_exalt=100.0,
+            roll_top_pct=0.5,
+            tier=0,
+            mode="dual",
+            bucket_key="b0",
+            snr_sigma=1.0,  # Below default min_snr_sigma=1.5 with pareto_floor=None -> caps tier to 1
+            received_at=fresh_ts,
+            fx_status="ok",
+        )
+        hit_old = hit_big.model_copy(
+            update={"listing_id": "old1", "received_at": old_ts, "listed_exalt": 75.0}
+        )
+        repo.save_live_event(hit_big, 50.0, "exalted", False)
+        repo.save_live_event(hit_old, 75.0, "exalted", False)
+
+        # Simulate with default min_snr_sigma=1.5 caps sim1 to Tier 1; with min_snr_sigma=0 it reaches Tier 3
+        sim1 = client.post("/api/watchlists/life/simulate", json={"limit": 100})
+        assert sim1.status_code == 200
+        s1_body = sim1.json()
+        assert s1_body["evaluated"] == 2
+        assert s1_body["would_alert_total"] == 2
+        assert s1_body["tier_counts"] == {"1": 2, "2": 0, "3": 0}
+
+        sim2 = client.post(
+            "/api/watchlists/life/simulate",
+            json={"min_snr_sigma": 0.0, "min_savings_exalt": 30.0},
+        )
+        assert sim2.status_code == 200
+        s2_body = sim2.json()
+        assert s2_body["would_alert_total"] == 1
+        assert s2_body["tier_counts"] == {"1": 0, "2": 0, "3": 1}
+        assert s2_body["sample_hits"][0]["listing_id"] == "sim1"
+        assert len(alerts.dispatched_hits) == 0  # simulate never alerts
+
+        # Prune via JSON body
+        pr = client.post("/api/maintenance/prune", json={"max_age_days": 30})
+        assert pr.status_code == 200
+        assert pr.json() == {"pruned": 1}
+        remaining = repo.list_events(search_id="life")
+        assert [e.listing_id for e in remaining] == ["sim1"]
+
+        # Prune via query param
+        pr2 = client.post("/api/maintenance/prune?max_age_days=1")
+        assert pr2.status_code == 200
+        assert pr2.json() == {"pruned": 0}
+
+        # Delete watchlist
+        app.state.last_watchlist_alert_ts = {"life": 123.0}
+        dl = client.delete("/api/watchlists/life")
+        assert dl.status_code == 200
+        assert dl.json() == {"deleted": True, "search_id": "life"}
+        assert "life" not in app.state.active_cache
+        assert "life" not in app.state.last_watchlist_alert_ts
+        assert "life" in scorer.evicted_ids
+        assert client.delete("/api/watchlists/life").status_code == 404
+        assert repo.list_events(search_id="life") == []
+
+    sse_bus.unsubscribe(sub_queue)
+
+
+def test_v12_drift_detection_buckets_warnings_and_scored_hit_fields(tmp_path: Path) -> None:
+    repo = Repository(tmp_path / "drift.db")
+    repo.upsert_watchlist("w1", "Drift", LEAGUE, "https://example.com/w1")
+
+    # Save snapshot with buckets & negative_mod_warnings inside diagnostics_extra
+    diag = ModelDiagnostics(
+        sample_count=50,
+        mode="dual",
+        cv_pinball_loss=3.1,
+        cv_mdape=0.12,
+        cv_coverage=0.80,
+        cv_skill_score=0.22,
+        oof_sigma=0.19,
+        cal_shift_log=0.01,
+        feature_schema={
+            "mods": ["m1"],
+            "diagnostics_extra": {
+                "buckets": [
+                    {
+                        "bucket_key": "skill0|sock0|corr0|enc:none",
+                        "sample_count": 30,
+                        "p20_exalt": 100.0,
+                        "p50_exalt": 140.0,
+                        "oof_sigma": 0.18,
+                    }
+                ],
+                "negative_mod_warnings": ["m_penalty has r=-0.42"],
+            },
+        },
+        trained_at=datetime.now(timezone.utc).isoformat(),
+    )
+    repo.save_model_snapshot("w1", diag)
+
+    wl = repo.get_watchlist("w1")
+    assert wl is not None
+    assert len(wl.buckets) == 1
+    assert wl.buckets[0].p20_exalt == pytest.approx(100.0)
+    assert wl.negative_mod_warnings == ["m_penalty has r=-0.42"]
+    assert wl.drift is not None and wl.drift.drifted is False and wl.drift.sample_count == 0
+
+    # V1.2/V1.3 ScoredHit fields round-trip cleanly
+    rich_hit = ScoredHit(
+        listing_id="rich1",
+        search_id="w1",
+        item_name="Rich Item",
+        base_type="Chain Mail",
+        listed_raw="80 exalted",
+        listed_exalt=80.0,
+        model_floor_exalt=100.0,
+        effective_floor_exalt=100.0,
+        weighted_roll_top_pct=2.5,
+        fee_gold=25000,
+        expected_profit_exalt=20.0,
+        exalt_per_10k_gold=8.0,
+        deal_score=74.5,
+        bucket_sigma=0.17,
+        tier=2,
+        mode="dual",
+        bucket_key="b0",
+        received_at=datetime.now(timezone.utc).isoformat(),
+        fx_status="ok",
+    )
+    repo.save_live_event(rich_hit, 80.0, "exalted", False)
+    loaded = repo.list_events(search_id="w1")
+    assert len(loaded) == 1
+    assert loaded[0] == rich_hit
+
+    # Populate 20 hits where 12 (60%) are <= model_floor_exalt -> drifted (market dropped)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for i in range(20):
+        price = 80.0 if i < 12 else 130.0
+        h = rich_hit.model_copy(
+            update={"listing_id": f"drop_{i}", "listed_exalt": price, "model_floor_exalt": 100.0, "received_at": now_iso}
+        )
+        repo.save_live_event(h, price, "exalted", False)
+    # Quarantined hit must be ignored by drift calc
+    q_hit = rich_hit.model_copy(
+        update={"listing_id": "quar_0", "listed_exalt": 10.0, "model_floor_exalt": 100.0, "fx_status": "quarantined"}
+    )
+    repo.save_live_event(q_hit, 10.0, "regal-shard", False)
+
+    wl_drop = repo.get_watchlist("w1")
+    assert wl_drop is not None and wl_drop.drift is not None
+    assert wl_drop.drift.drifted is True
+    assert wl_drop.drift.below_p20_rate is not None and wl_drop.drift.below_p20_rate > 0.45
+
+    # Now test < 5% drift on a second watchlist (market rose)
+    repo.upsert_watchlist("w2", "Rise", LEAGUE, "https://example.com/w2")
+    for i in range(20):
+        h = rich_hit.model_copy(
+            update={"search_id": "w2", "listing_id": f"rise_{i}", "listed_exalt": 150.0, "model_floor_exalt": 100.0, "received_at": now_iso}
+        )
+        repo.save_live_event(h, 150.0, "exalted", False)
+    wls = {w.search_id: w for w in repo.list_watchlists()}
+    assert wls["w2"].drift is not None
+    assert wls["w2"].drift.drifted is True
+    assert wls["w2"].drift.below_p20_rate == pytest.approx(0.0)

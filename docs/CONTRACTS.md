@@ -119,3 +119,33 @@ Frozen Python models and `Protocol` interfaces live in `backend/app/schemas.py`.
    - `live_events` adds `idx_live_events_dedup` and `idx_live_events_feed`.
    - Routes maintain an in-memory per-watchlist `active_cache`, batch SQLite writes/dedup lookups on multi-item `/live-hit`, re-normalize stored raw prices against current FX on `/bootstrap`, offload `scorer.train()` via `asyncio.to_thread()`, and dispatch Discord webhooks in background tasks via a persistent `httpx.AsyncClient`.
 6. **Extension Reliability:** MV3 `handleFetchResponse` lazily loads session storage on wake-up; `activeBootstrapUrls` remains set until `response.json()` finishes; local backend fetches have timeouts; `content.js` uses a bounded `Map` + `MutationObserver` for delayed/virtualized Vue DOM rows.
+
+---
+
+## 8. V1.2 / V1.3 Enhancements (Audit Fixes, Discrete Stats, Survival Weighting & UX)
+
+1. **Exact Discrete DP Roll Percentiles & Value-Weighted Roll Rank:**
+   - Variable explicit mods with integer discrete bounds (`1 <= span <= 500`, `k <= 8`) compute exact discrete tail probability via 1D NumPy PMF convolution (`P(sum(round(-100 * w_i * ln((r_i+1)/N_i))) >= cand_score) * 100`).
+   - Continuous / large-span fallback uses mid-$p$ Fisher $\chi^2_{2k}$ (`p_mid = (b - v + 0.5) / (b - a + 1.0)`).
+   - `ScoredHit.weighted_roll_top_pct` applies Spearman `mod_weights` so high-value rolls outrank filler mods.
+2. **Dedup Conflict Fix & Disappearance / Survival Tracking:**
+   - `live_events` uses `ON CONFLICT(search_id, listing_id, price_amount, price_currency) DO UPDATE SET alert_dispatched = MAX(...), received_at = excluded.received_at, explanation_json = excluded.explanation_json` so passive-then-live transitions never loop alerts.
+   - `BootstrapRequest.all_result_ids` lets the backend mark absent previously active listings `gone_at = now` (setting `estimated_sold = 1` when `gone_at - first_seen_at <= 6h`), evicting them from `active_cache` while up-weighting `estimated_sold` listings (`2.5x`) in quantile training to reduce survivor bias.
+   - Reappearing listings reset `gone_at = NULL, estimated_sold = 0`.
+3. **Hierarchical Empirical-Bayes Shrinkage & Safe Monotonicity:**
+   - Bucket baselines (`q20`, `q50`) and per-bucket `oof_sigma` shrink recursively along `exact -> corr* -> enc:* -> sock* -> __global__` (`m = 5.0`), preventing unseen/small buckets from collapsing to global floors.
+   - Drawback keywords (`reduced`, `less`, `slower`, `damage taken`, `cost`, `penalty`, `minus`) and strongly negative empirical Spearman correlations (`r < -0.25`, `n >= 10`) avoid blanket `monotonic_cst = +1` and surface `negative_mod_warnings`.
+4. **Seller Deduplication, Gold Efficiency & Rare Gear Features:**
+   - Pareto floor keeps only the lowest-priced listing per seller (`account_name`) before outlier trimming; quantile training scales weights by `1 / seller_count_in_bucket`.
+   - `ExtractedItem` captures `account_name`, `fee_gold`, `socketed_rune_count`, `rune_mod_hashes`, `local_stats` (`dps`/`pdps`/`edps`/`ar`/`ev`/`es`/`aps`/`crit`), `affix_counts` (`prefix_count`, `suffix_count`, `open_prefixes`, `open_suffixes`), and `pseudo_stats` (`total_ele_res`, `total_all_res`, `total_attributes`). Signed bounds align unsigned `"reduced"` display lines.
+   - `ScoredHit` exposes `fee_gold`, `expected_profit_exalt`, `exalt_per_10k_gold`, `deal_score` (`0..100`), and `bucket_sigma`.
+5. **Lifecycle, Drift Detection & Simulation API:**
+   - `POST /api/watchlists/{search_id}/retrain` -> `RetrainResponse`
+   - `DELETE /api/watchlists/{search_id}` -> `DeleteWatchlistResponse`
+   - `POST /api/watchlists/{search_id}/simulate` -> `SimulateResponse`
+   - `POST /api/maintenance/prune` -> `{"pruned": int}` (deletes old `live_events` + `PRAGMA optimize`)
+   - `WatchlistConfig` supports per-watchlist `muted` and `alert_cooldown_sec`; `WatchlistSummary` exposes `buckets`, `drift`, and `negative_mod_warnings`.
+   - Unbootstrapped `/live-hit` returns HTTP `404` with structured detail `{"code": "watchlist_not_found", "search_id": ..., "message": ...}`.
+6. **Extension & Dashboard Polish:**
+   - Extension supports direct `/live` bookmarks, auto-labeling from fetched item names, amber `"!"` unbootstrapped badge, 5 MB capture buffer cap, full `all_result_ids` bootstrap upload, and $O(\text{visible})$ `querySelectorAll("[data-id]")` observer.
+   - Dashboard adds feed-row polarity toggles + retrain, Deal Score / Ex-per-10k-Gold / Weighted Roll details, drift & drawback warnings, expandable Buckets Breakdown table, What-If threshold simulator, per-watchlist mute & cooldown, delete watchlist, optional browser Web Audio/Desktop Notification toggle, and `start_floorwatch.ps1`.

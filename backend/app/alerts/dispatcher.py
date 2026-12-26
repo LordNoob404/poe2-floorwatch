@@ -171,6 +171,30 @@ class AlertDispatcher(AlertDispatcherProtocol):
                     "inline": True,
                 }
             )
+        if hit.deal_score is not None:
+            fields.append(
+                {
+                    "name": "Deal Score",
+                    "value": f"{hit.deal_score:.0f}/100",
+                    "inline": True,
+                }
+            )
+        if hit.exalt_per_10k_gold is not None:
+            fields.append(
+                {
+                    "name": "Ex / 10k Gold",
+                    "value": f"{hit.exalt_per_10k_gold:.1f} ex",
+                    "inline": True,
+                }
+            )
+        if hit.weighted_roll_top_pct is not None:
+            fields.append(
+                {
+                    "name": "Weighted Roll",
+                    "value": f"Top {hit.weighted_roll_top_pct:.1f}%",
+                    "inline": True,
+                }
+            )
         fields.append({"name": "Bucket Key", "value": bucket_str, "inline": False})
 
         embed: dict[str, Any] = {
