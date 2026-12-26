@@ -1,0 +1,575 @@
+{
+  "result": [
+    {
+      "id": "lc_001_lvl20_plain_high",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T20:00:00Z",
+        "stash": { "name": "Merchant 1", "x": 0, "y": 0 },
+        "account": { "name": "WitchSellerA", "online": { "status": "online" } },
+        "price": { "type": "~price", "amount": 22, "currency": "divine" },
+        "fee": { "amount": 24500, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "league": "Conquerors of Wraeclast",
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 82,
+        "corrupted": false,
+        "sockets": [],
+        "properties": [
+          { "name": "Wand", "values": [], "displayMode": 0 },
+          { "name": "Quality", "values": [["+20%", 1]], "displayMode": 0, "type": 6 }
+        ],
+        "grantedSkills": [
+          { "name": "Grants Skill: Level 20 Coiling Bolts", "values": [], "displayMode": 0 }
+        ],
+        "explicitMods": [
+          "Hits gain 31% of Damage as Extra Chaos Damage per Curse on target",
+          "Hits gain 30% of Damage as Extra Physical Damage per Curse on target",
+          "24% increased Cast Speed",
+          "29% more Spell Damage"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_chaos_per_curse", [0]],
+              ["explicit.stat_phys_per_curse", [1]],
+              ["explicit.stat_cast_speed", [2]],
+              ["explicit.stat_more_spell_dmg", [3]]
+            ],
+            "enchant": [],
+            "implicit": [],
+            "fractured": [],
+            "desecrated": [],
+            "mutated": []
+          },
+          "mods": {
+            "explicit": [
+              { "name": "", "tier": "", "level": 1, "magnitudes": [{ "hash": "explicit.stat_chaos_per_curse", "min": "23", "max": "31" }] },
+              { "name": "", "tier": "", "level": 1, "magnitudes": [{ "hash": "explicit.stat_phys_per_curse", "min": "23", "max": "31" }] },
+              { "name": "", "tier": "", "level": 1, "magnitudes": [{ "hash": "explicit.stat_cast_speed", "min": "15", "max": "25" }] },
+              { "name": "", "tier": "", "level": 1, "magnitudes": [{ "hash": "explicit.stat_more_spell_dmg", "min": "20", "max": "30" }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "lc_002_lvl20_plain_mid",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T18:30:00Z",
+        "stash": { "name": "Merchant 1", "x": 1, "y": 0 },
+        "account": { "name": "WitchSellerB", "online": { "status": "online" } },
+        "price": { "type": "~price", "amount": 15, "currency": "divine" },
+        "fee": { "amount": 21200, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "league": "Conquerors of Wraeclast",
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 80,
+        "corrupted": false,
+        "sockets": [],
+        "properties": [
+          { "name": "Wand", "values": [], "displayMode": 0 },
+          { "name": "Quality", "values": [["+16%", 1]], "displayMode": 0, "type": 6 }
+        ],
+        "grantedSkills": [
+          { "name": "Grants Skill: Level 20 Coiling Bolts", "values": [], "displayMode": 0 }
+        ],
+        "explicitMods": [
+          "Hits gain 27% of Damage as Extra Chaos Damage per Curse on target",
+          "Hits gain 26% of Damage as Extra Physical Damage per Curse on target",
+          "19% increased Cast Speed",
+          "25% more Spell Damage"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_chaos_per_curse", [0]],
+              ["explicit.stat_phys_per_curse", [1]],
+              ["explicit.stat_cast_speed", [2]],
+              ["explicit.stat_more_spell_dmg", [3]]
+            ],
+            "enchant": [],
+            "implicit": []
+          },
+          "mods": {
+            "explicit": [
+              { "name": "", "tier": "", "level": 1, "magnitudes": [{ "hash": "explicit.stat_chaos_per_curse", "min": "23", "max": "31" }] },
+              { "name": "", "tier": "", "level": 1, "magnitudes": [{ "hash": "explicit.stat_phys_per_curse", "min": "23", "max": "31" }] },
+              { "name": "", "tier": "", "level": 1, "magnitudes": [{ "hash": "explicit.stat_cast_speed", "min": "15", "max": "25" }] },
+              { "name": "", "tier": "", "level": 1, "magnitudes": [{ "hash": "explicit.stat_more_spell_dmg", "min": "20", "max": "30" }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "lc_003_lvl20_enc_spell",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T21:10:00Z",
+        "stash": { "name": "Merchant 2", "x": 0, "y": 1 },
+        "account": { "name": "SpellTrader", "online": { "status": "online" } },
+        "price": { "type": "~price", "amount": 28, "currency": "divine" },
+        "fee": { "amount": 29000, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "league": "Conquerors of Wraeclast",
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 82,
+        "corrupted": true,
+        "sockets": [{ "group": 0, "type": "S" }],
+        "properties": [
+          { "name": "Wand", "values": [], "displayMode": 0 },
+          { "name": "Quality", "values": [["+20%", 1]], "displayMode": 0, "type": 6 }
+        ],
+        "grantedSkills": [
+          { "name": "Grants Skill: Level 20 Coiling Bolts", "values": [], "displayMode": 0 }
+        ],
+        "enchantMods": [
+          "+1 to Level of all Spell Skills"
+        ],
+        "explicitMods": [
+          "Hits gain 29% of Damage as Extra Chaos Damage per Curse on target",
+          "Hits gain 28% of Damage as Extra Physical Damage per Curse on target",
+          "22% increased Cast Speed",
+          "27% more Spell Damage"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_chaos_per_curse", [0]],
+              ["explicit.stat_phys_per_curse", [1]],
+              ["explicit.stat_cast_speed", [2]],
+              ["explicit.stat_more_spell_dmg", [3]]
+            ],
+            "enchant": [
+              ["enchant.stat_124131830", [0]]
+            ],
+            "implicit": [],
+            "mutated": [["mutated.stat_spell_level", [0]]]
+          },
+          "mods": {
+            "explicit": [
+              { "name": "", "tier": "", "level": 1, "magnitudes": [{ "hash": "explicit.stat_chaos_per_curse", "min": 23, "max": 31 }] },
+              { "name": "", "tier": "", "level": 1, "magnitudes": [{ "hash": "explicit.stat_phys_per_curse", "min": 23, "max": 31 }] },
+              { "name": "", "tier": "", "level": 1, "magnitudes": [{ "hash": "explicit.stat_cast_speed", "min": 15, "max": 25 }] },
+              { "name": "", "tier": "", "level": 1, "magnitudes": [{ "hash": "explicit.stat_more_spell_dmg", "min": 20, "max": 30 }] }
+            ],
+            "enchant": [
+              { "name": "", "tier": "", "level": 1, "magnitudes": [{ "hash": "enchant.stat_124131830", "min": 1, "max": 1 }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "lc_004_lvl20_corrupted",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T16:00:00Z",
+        "stash": { "name": "VaalShop", "x": 2, "y": 1 },
+        "account": { "name": "CorruptLuck", "online": { "status": "online" } },
+        "price": { "type": "~price", "amount": 13, "currency": "divine" },
+        "fee": { "amount": 19500, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "league": "Conquerors of Wraeclast",
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 81,
+        "corrupted": true,
+        "sockets": [],
+        "properties": [
+          { "name": "Quality", "values": [["+20%", 1]], "displayMode": 0, "type": 6 }
+        ],
+        "grantedSkills": [
+          { "name": "Grants Skill: Level 20 Coiling Bolts", "values": [], "displayMode": 0 }
+        ],
+        "explicitMods": [
+          "Hits gain 25% of Damage as Extra Chaos Damage per Curse on target",
+          "Hits gain 24% of Damage as Extra Physical Damage per Curse on target",
+          "18% increased Cast Speed",
+          "22% more Spell Damage"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_chaos_per_curse", [0]],
+              ["explicit.stat_phys_per_curse", [1]],
+              ["explicit.stat_cast_speed", [2]],
+              ["explicit.stat_more_spell_dmg", [3]]
+            ],
+            "enchant": []
+          },
+          "mods": {
+            "explicit": [
+              { "magnitudes": [{ "hash": "explicit.stat_chaos_per_curse", "min": "23", "max": "31" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_phys_per_curse", "min": "23", "max": "31" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_cast_speed", "min": "15", "max": "25" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_more_spell_dmg", "min": "20", "max": "30" }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "lc_005_lvl20_chaos",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T22:00:00Z",
+        "stash": { "name": "ChaosTab", "x": 3, "y": 0 },
+        "account": { "name": "ChaosGuy", "online": { "status": "online" } },
+        "price": { "type": "~price", "amount": 350, "currency": "chaos" },
+        "fee": { "amount": 20100, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "league": "Conquerors of Wraeclast",
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 80,
+        "corrupted": false,
+        "sockets": [],
+        "properties": [
+          { "name": "Quality", "values": [["+10%", 1]], "displayMode": 0, "type": 6 }
+        ],
+        "grantedSkills": [
+          { "name": "Grants Skill: Level 20 Coiling Bolts", "values": [], "displayMode": 0 }
+        ],
+        "explicitMods": [
+          "Hits gain 26% of Damage as Extra Chaos Damage per Curse on target",
+          "Hits gain 25% of Damage as Extra Physical Damage per Curse on target",
+          "20% increased Cast Speed",
+          "24% more Spell Damage"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_chaos_per_curse", [0]],
+              ["explicit.stat_phys_per_curse", [1]],
+              ["explicit.stat_cast_speed", [2]],
+              ["explicit.stat_more_spell_dmg", [3]]
+            ],
+            "enchant": []
+          },
+          "mods": {
+            "explicit": [
+              { "magnitudes": [{ "hash": "explicit.stat_chaos_per_curse", "min": "23", "max": "31" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_phys_per_curse", "min": "23", "max": "31" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_cast_speed", "min": "15", "max": "25" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_more_spell_dmg", "min": "20", "max": "30" }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "lc_006_lvl19_high",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T19:45:00Z",
+        "stash": { "name": "CheapWands", "x": 0, "y": 2 },
+        "account": { "name": "BudgetCaster", "online": { "status": "online" } },
+        "price": { "type": "~price", "amount": 3, "currency": "divine" },
+        "fee": { "amount": 8500, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "league": "Conquerors of Wraeclast",
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 79,
+        "corrupted": false,
+        "sockets": [],
+        "properties": [
+          { "name": "Quality", "values": [["+20%", 1]], "displayMode": 0, "type": 6 }
+        ],
+        "grantedSkills": [
+          { "name": "Grants Skill: Level 19 Coiling Bolts", "values": [], "displayMode": 0 }
+        ],
+        "explicitMods": [
+          "Hits gain 31% of Damage as Extra Chaos Damage per Curse on target",
+          "Hits gain 31% of Damage as Extra Physical Damage per Curse on target",
+          "25% increased Cast Speed",
+          "30% more Spell Damage"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_chaos_per_curse", [0]],
+              ["explicit.stat_phys_per_curse", [1]],
+              ["explicit.stat_cast_speed", [2]],
+              ["explicit.stat_more_spell_dmg", [3]]
+            ],
+            "enchant": []
+          },
+          "mods": {
+            "explicit": [
+              { "magnitudes": [{ "hash": "explicit.stat_chaos_per_curse", "min": "23", "max": "31" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_phys_per_curse", "min": "23", "max": "31" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_cast_speed", "min": "15", "max": "25" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_more_spell_dmg", "min": "20", "max": "30" }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "lc_007_lvl19_mid",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T15:20:00Z",
+        "stash": { "name": "CheapWands", "x": 1, "y": 2 },
+        "account": { "name": "MidSeller", "online": { "status": "online" } },
+        "price": { "type": "~price", "amount": 2, "currency": "divine" },
+        "fee": { "amount": 7200, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "league": "Conquerors of Wraeclast",
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 79,
+        "corrupted": false,
+        "sockets": [],
+        "properties": [],
+        "grantedSkills": [
+          { "name": "Grants Skill: Level 19 Coiling Bolts", "values": [], "displayMode": 0 }
+        ],
+        "explicitMods": [
+          "Hits gain 25% of Damage as Extra Chaos Damage per Curse on target",
+          "Hits gain 25% of Damage as Extra Physical Damage per Curse on target",
+          "17% increased Cast Speed",
+          "22% more Spell Damage"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_chaos_per_curse", [0]],
+              ["explicit.stat_phys_per_curse", [1]],
+              ["explicit.stat_cast_speed", [2]],
+              ["explicit.stat_more_spell_dmg", [3]]
+            ],
+            "enchant": []
+          },
+          "mods": {
+            "explicit": [
+              { "magnitudes": [{ "hash": "explicit.stat_chaos_per_curse", "min": "23", "max": "31" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_phys_per_curse", "min": "23", "max": "31" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_cast_speed", "min": "15", "max": "25" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_more_spell_dmg", "min": "20", "max": "30" }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "lc_008_lvl18_low",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T10:00:00Z",
+        "stash": { "name": "Junk", "x": 4, "y": 4 },
+        "account": { "name": "StarterFarm", "online": { "status": "online" } },
+        "price": { "type": "~price", "amount": 1, "currency": "divine" },
+        "fee": { "amount": 5400, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "league": "Conquerors of Wraeclast",
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 78,
+        "corrupted": false,
+        "sockets": [],
+        "properties": [],
+        "grantedSkills": [
+          { "name": "Grants Skill: Level 18 Coiling Bolts", "values": [], "displayMode": 0 }
+        ],
+        "explicitMods": [
+          "Hits gain 23% of Damage as Extra Chaos Damage per Curse on target",
+          "Hits gain 23% of Damage as Extra Physical Damage per Curse on target",
+          "15% increased Cast Speed",
+          "20% more Spell Damage"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_chaos_per_curse", [0]],
+              ["explicit.stat_phys_per_curse", [1]],
+              ["explicit.stat_cast_speed", [2]],
+              ["explicit.stat_more_spell_dmg", [3]]
+            ],
+            "enchant": []
+          },
+          "mods": {
+            "explicit": [
+              { "magnitudes": [{ "hash": "explicit.stat_chaos_per_curse", "min": "23", "max": "31" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_phys_per_curse", "min": "23", "max": "31" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_cast_speed", "min": "15", "max": "25" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_more_spell_dmg", "min": "20", "max": "30" }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "lc_009_lvl20_no_fee",
+      "listing": {
+        "method": "psapi",
+        "indexed": "2026-12-25T14:00:00Z",
+        "stash": { "name": "WhisperOnly", "x": 0, "y": 0 },
+        "account": { "name": "NoBuyout", "online": { "status": "online" } },
+        "price": { "type": "~b/o", "amount": 10, "currency": "divine" }
+      },
+      "item": {
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "league": "Conquerors of Wraeclast",
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 82,
+        "corrupted": false,
+        "sockets": [],
+        "properties": [],
+        "grantedSkills": [
+          { "name": "Grants Skill: Level 20 Coiling Bolts", "values": [], "displayMode": 0 }
+        ],
+        "explicitMods": [
+          "Hits gain 28% of Damage as Extra Chaos Damage per Curse on target",
+          "Hits gain 27% of Damage as Extra Physical Damage per Curse on target",
+          "20% increased Cast Speed",
+          "26% more Spell Damage"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_chaos_per_curse", [0]],
+              ["explicit.stat_phys_per_curse", [1]],
+              ["explicit.stat_cast_speed", [2]],
+              ["explicit.stat_more_spell_dmg", [3]]
+            ],
+            "enchant": []
+          },
+          "mods": {
+            "explicit": [
+              { "magnitudes": [{ "hash": "explicit.stat_chaos_per_curse", "min": "23", "max": "31" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_phys_per_curse", "min": "23", "max": "31" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_cast_speed", "min": "15", "max": "25" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_more_spell_dmg", "min": "20", "max": "30" }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "lc_010_lvl20_exalted",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T22:45:00Z",
+        "stash": { "name": "ExaltTab", "x": 5, "y": 1 },
+        "account": { "name": "ExaltMerchant", "online": { "status": "online" } },
+        "price": { "type": "~price", "amount": 4900, "currency": "exalted" },
+        "fee": { "amount": 20500, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "league": "Conquerors of Wraeclast",
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 82,
+        "corrupted": false,
+        "sockets": [],
+        "properties": [
+          { "name": "Quality", "values": [["+20%", 1]], "displayMode": 0, "type": 6 }
+        ],
+        "grantedSkills": [
+          { "name": "Grants Skill: Level 20 Coiling Bolts", "values": [], "displayMode": 0 }
+        ],
+        "explicitMods": [
+          "Hits gain 28% of Damage as Extra Chaos Damage per Curse on target",
+          "Hits gain 29% of Damage as Extra Physical Damage per Curse on target",
+          "21% increased Cast Speed",
+          "26% more Spell Damage"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_chaos_per_curse", [0]],
+              ["explicit.stat_phys_per_curse", [1]],
+              ["explicit.stat_cast_speed", [2]],
+              ["explicit.stat_more_spell_dmg", [3]]
+            ],
+            "enchant": []
+          },
+          "mods": {
+            "explicit": [
+              { "magnitudes": [{ "hash": "explicit.stat_chaos_per_curse", "min": "23", "max": "31" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_phys_per_curse", "min": "23", "max": "31" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_cast_speed", "min": "15", "max": "25" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_more_spell_dmg", "min": "20", "max": "30" }] }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

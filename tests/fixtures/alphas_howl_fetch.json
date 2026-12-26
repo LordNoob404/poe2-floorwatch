@@ -1,0 +1,462 @@
+{
+  "result": [
+    {
+      "id": "ah_001_1sock_plain",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T20:00:00Z",
+        "price": { "type": "~price", "amount": 1, "currency": "divine" },
+        "fee": { "amount": 6000, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "league": "Conquerors of Wraeclast",
+        "name": "Alpha's Howl",
+        "typeLine": "Plumed Cap",
+        "baseType": "Plumed Cap",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 78,
+        "corrupted": false,
+        "sockets": [{ "group": 0, "type": "S" }],
+        "properties": [{ "name": "Quality", "values": [["+0%", 0]], "displayMode": 0, "type": 6 }],
+        "explicitMods": [
+          "+85 to Spirit",
+          "110% increased Evasion Rating",
+          "+30% to Cold Resistance"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_spirit", [0]],
+              ["explicit.stat_evasion_pct", [1]],
+              ["explicit.stat_cold_res", [2]]
+            ],
+            "enchant": []
+          },
+          "mods": {
+            "explicit": [
+              { "magnitudes": [{ "hash": "explicit.stat_spirit", "min": "80", "max": "100" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_evasion_pct", "min": "100", "max": "140" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_cold_res", "min": "25", "max": "40" }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "ah_002_1sock_plain",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T19:00:00Z",
+        "price": { "type": "~price", "amount": 350, "currency": "exalted" },
+        "fee": { "amount": 6100, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "league": "Conquerors of Wraeclast",
+        "name": "Alpha's Howl",
+        "typeLine": "Plumed Cap",
+        "baseType": "Plumed Cap",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 79,
+        "corrupted": false,
+        "sockets": [{ "group": 0, "type": "S" }],
+        "properties": [{ "name": "Quality", "values": [["+20%", 1]], "displayMode": 0, "type": 6 }],
+        "explicitMods": [
+          "+92 to Spirit",
+          "124% increased Evasion Rating",
+          "+35% to Cold Resistance"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_spirit", [0]],
+              ["explicit.stat_evasion_pct", [1]],
+              ["explicit.stat_cold_res", [2]]
+            ],
+            "enchant": []
+          },
+          "mods": {
+            "explicit": [
+              { "magnitudes": [{ "hash": "explicit.stat_spirit", "min": "80", "max": "100" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_evasion_pct", "min": "100", "max": "140" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_cold_res", "min": "25", "max": "40" }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "ah_003_2sock_plain",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T18:00:00Z",
+        "price": { "type": "~price", "amount": 5, "currency": "divine" },
+        "fee": { "amount": 12000, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "league": "Conquerors of Wraeclast",
+        "name": "Alpha's Howl",
+        "typeLine": "Plumed Cap",
+        "baseType": "Plumed Cap",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 80,
+        "corrupted": false,
+        "sockets": [{ "group": 0, "type": "S" }, { "group": 0, "type": "S" }],
+        "properties": [{ "name": "Quality", "values": [["+20%", 1]], "displayMode": 0, "type": 6 }],
+        "explicitMods": [
+          "+95 to Spirit",
+          "130% increased Evasion Rating",
+          "+36% to Cold Resistance"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_spirit", [0]],
+              ["explicit.stat_evasion_pct", [1]],
+              ["explicit.stat_cold_res", [2]]
+            ],
+            "enchant": []
+          },
+          "mods": {
+            "explicit": [
+              { "magnitudes": [{ "hash": "explicit.stat_spirit", "min": "80", "max": "100" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_evasion_pct", "min": "100", "max": "140" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_cold_res", "min": "25", "max": "40" }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "ah_004_2sock_spirit_enc",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T21:00:00Z",
+        "price": { "type": "~price", "amount": 18, "currency": "divine" },
+        "fee": { "amount": 25000, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "league": "Conquerors of Wraeclast",
+        "name": "Alpha's Howl",
+        "typeLine": "Plumed Cap",
+        "baseType": "Plumed Cap",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 82,
+        "corrupted": true,
+        "sockets": [{ "group": 0, "type": "S" }, { "group": 0, "type": "S" }],
+        "properties": [{ "name": "Quality", "values": [["+20%", 1]], "displayMode": 0, "type": 6 }],
+        "enchantMods": ["+28 to Spirit"],
+        "explicitMods": [
+          "+96 to Spirit",
+          "132% increased Evasion Rating",
+          "+37% to Cold Resistance"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_spirit", [0]],
+              ["explicit.stat_evasion_pct", [1]],
+              ["explicit.stat_cold_res", [2]]
+            ],
+            "enchant": [
+              ["enchant.stat_3981240776", [0]]
+            ]
+          },
+          "mods": {
+            "explicit": [
+              { "magnitudes": [{ "hash": "explicit.stat_spirit", "min": "80", "max": "100" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_evasion_pct", "min": "100", "max": "140" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_cold_res", "min": "25", "max": "40" }] }
+            ],
+            "enchant": [
+              { "magnitudes": [{ "hash": "enchant.stat_3981240776", "min": "20", "max": "30" }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "ah_005_2sock_spirit_enc_top",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T22:00:00Z",
+        "price": { "type": "~price", "amount": 22, "currency": "divine" },
+        "fee": { "amount": 27000, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "league": "Conquerors of Wraeclast",
+        "name": "Alpha's Howl",
+        "typeLine": "Plumed Cap",
+        "baseType": "Plumed Cap",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 82,
+        "corrupted": true,
+        "sockets": [{ "group": 0, "type": "S" }, { "group": 0, "type": "S" }],
+        "properties": [{ "name": "Quality", "values": [["+20%", 1]], "displayMode": 0, "type": 6 }],
+        "enchantMods": ["+30 to Spirit"],
+        "explicitMods": [
+          "+100 to Spirit",
+          "138% increased Evasion Rating",
+          "+39% to Cold Resistance"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_spirit", [0]],
+              ["explicit.stat_evasion_pct", [1]],
+              ["explicit.stat_cold_res", [2]]
+            ],
+            "enchant": [
+              ["enchant.stat_3981240776", [0]]
+            ]
+          },
+          "mods": {
+            "explicit": [
+              { "magnitudes": [{ "hash": "explicit.stat_spirit", "min": "80", "max": "100" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_evasion_pct", "min": "100", "max": "140" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_cold_res", "min": "25", "max": "40" }] }
+            ],
+            "enchant": [
+              { "magnitudes": [{ "hash": "enchant.stat_3981240776", "min": "20", "max": "30" }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "ah_006_2sock_chaos",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T17:30:00Z",
+        "price": { "type": "~price", "amount": 130, "currency": "chaos" },
+        "fee": { "amount": 12200, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "league": "Conquerors of Wraeclast",
+        "name": "Alpha's Howl",
+        "typeLine": "Plumed Cap",
+        "baseType": "Plumed Cap",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 80,
+        "corrupted": false,
+        "sockets": [{ "group": 0, "type": "S" }, { "group": 0, "type": "S" }],
+        "properties": [{ "name": "Quality", "values": [["+20%", 1]], "displayMode": 0, "type": 6 }],
+        "explicitMods": [
+          "+90 to Spirit",
+          "120% increased Evasion Rating",
+          "+32% to Cold Resistance"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_spirit", [0]],
+              ["explicit.stat_evasion_pct", [1]],
+              ["explicit.stat_cold_res", [2]]
+            ],
+            "enchant": []
+          },
+          "mods": {
+            "explicit": [
+              { "magnitudes": [{ "hash": "explicit.stat_spirit", "min": "80", "max": "100" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_evasion_pct", "min": "100", "max": "140" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_cold_res", "min": "25", "max": "40" }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "ah_007_1sock_corrupted",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T16:15:00Z",
+        "price": { "type": "~price", "amount": 0.8, "currency": "divine" },
+        "fee": { "amount": 5500, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "league": "Conquerors of Wraeclast",
+        "name": "Alpha's Howl",
+        "typeLine": "Plumed Cap",
+        "baseType": "Plumed Cap",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 79,
+        "corrupted": true,
+        "sockets": [{ "group": 0, "type": "S" }],
+        "properties": [],
+        "explicitMods": [
+          "+82 to Spirit",
+          "105% increased Evasion Rating",
+          "+26% to Cold Resistance"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_spirit", [0]],
+              ["explicit.stat_evasion_pct", [1]],
+              ["explicit.stat_cold_res", [2]]
+            ],
+            "enchant": []
+          },
+          "mods": {
+            "explicit": [
+              { "magnitudes": [{ "hash": "explicit.stat_spirit", "min": "80", "max": "100" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_evasion_pct", "min": "100", "max": "140" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_cold_res", "min": "25", "max": "40" }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "ah_008_2sock_spirit_enc_low",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T20:40:00Z",
+        "price": { "type": "~price", "amount": 16, "currency": "divine" },
+        "fee": { "amount": 23000, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "league": "Conquerors of Wraeclast",
+        "name": "Alpha's Howl",
+        "typeLine": "Plumed Cap",
+        "baseType": "Plumed Cap",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 81,
+        "corrupted": true,
+        "sockets": [{ "group": 0, "type": "S" }, { "group": 0, "type": "S" }],
+        "properties": [{ "name": "Quality", "values": [["+20%", 1]], "displayMode": 0, "type": 6 }],
+        "enchantMods": ["+22 to Spirit"],
+        "explicitMods": [
+          "+88 to Spirit",
+          "118% increased Evasion Rating",
+          "+31% to Cold Resistance"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_spirit", [0]],
+              ["explicit.stat_evasion_pct", [1]],
+              ["explicit.stat_cold_res", [2]]
+            ],
+            "enchant": [
+              ["enchant.stat_3981240776", [0]]
+            ]
+          },
+          "mods": {
+            "explicit": [
+              { "magnitudes": [{ "hash": "explicit.stat_spirit", "min": "80", "max": "100" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_evasion_pct", "min": "100", "max": "140" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_cold_res", "min": "25", "max": "40" }] }
+            ],
+            "enchant": [
+              { "magnitudes": [{ "hash": "enchant.stat_3981240776", "min": "20", "max": "30" }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "ah_009_2sock_plain_hi",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T14:20:00Z",
+        "price": { "type": "~price", "amount": 6, "currency": "divine" },
+        "fee": { "amount": 13000, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "league": "Conquerors of Wraeclast",
+        "name": "Alpha's Howl",
+        "typeLine": "Plumed Cap",
+        "baseType": "Plumed Cap",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 81,
+        "corrupted": false,
+        "sockets": [{ "group": 0, "type": "S" }, { "group": 0, "type": "S" }],
+        "properties": [{ "name": "Quality", "values": [["+20%", 1]], "displayMode": 0, "type": 6 }],
+        "explicitMods": [
+          "+99 to Spirit",
+          "135% increased Evasion Rating",
+          "+38% to Cold Resistance"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_spirit", [0]],
+              ["explicit.stat_evasion_pct", [1]],
+              ["explicit.stat_cold_res", [2]]
+            ],
+            "enchant": []
+          },
+          "mods": {
+            "explicit": [
+              { "magnitudes": [{ "hash": "explicit.stat_spirit", "min": "80", "max": "100" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_evasion_pct", "min": "100", "max": "140" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_cold_res", "min": "25", "max": "40" }] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "ah_010_1sock_high",
+      "listing": {
+        "method": "instant",
+        "indexed": "2026-12-25T13:10:00Z",
+        "price": { "type": "~price", "amount": 1.4, "currency": "divine" },
+        "fee": { "amount": 6500, "currency": "gold" }
+      },
+      "item": {
+        "verified": true,
+        "league": "Conquerors of Wraeclast",
+        "name": "Alpha's Howl",
+        "typeLine": "Plumed Cap",
+        "baseType": "Plumed Cap",
+        "rarity": "Unique",
+        "frameType": 3,
+        "ilvl": 80,
+        "corrupted": false,
+        "sockets": [{ "group": 0, "type": "S" }],
+        "properties": [{ "name": "Quality", "values": [["+20%", 1]], "displayMode": 0, "type": 6 }],
+        "explicitMods": [
+          "+98 to Spirit",
+          "136% increased Evasion Rating",
+          "+39% to Cold Resistance"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_spirit", [0]],
+              ["explicit.stat_evasion_pct", [1]],
+              ["explicit.stat_cold_res", [2]]
+            ],
+            "enchant": []
+          },
+          "mods": {
+            "explicit": [
+              { "magnitudes": [{ "hash": "explicit.stat_spirit", "min": "80", "max": "100" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_evasion_pct", "min": "100", "max": "140" }] },
+              { "magnitudes": [{ "hash": "explicit.stat_cold_res", "min": "25", "max": "40" }] }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

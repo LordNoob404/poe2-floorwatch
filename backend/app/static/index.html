@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>poe2-floorwatch</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">◆</div>
+        <div class="brand-text">
+          <h1 class="brand-title">poe2-floorwatch</h1>
+          <span class="brand-subtitle">Local Deal &amp; Roll Monitor</span>
+        </div>
+        <span id="conn-badge" class="status-pill status-connecting" title="SSE event stream status">
+          <span class="status-dot"></span>
+          <span id="conn-label">Connecting</span>
+        </span>
+      </div>
+
+      <div class="topbar-controls">
+        <section class="bar-group fx-bar" aria-label="FX rates">
+          <div class="fx-item">
+            <span class="meta-label">League</span>
+            <span id="fx-league" class="fx-value">—</span>
+          </div>
+          <div class="fx-divider"></div>
+          <div class="fx-item">
+            <span class="meta-label">Divine</span>
+            <span id="fx-divine" class="fx-value mono">—</span>
+          </div>
+          <div class="fx-item">
+            <span class="meta-label">Chaos</span>
+            <span id="fx-chaos" class="fx-value mono">—</span>
+          </div>
+          <div class="fx-item">
+            <span class="meta-label">Exalt</span>
+            <span id="fx-exalt" class="fx-value mono">1.0 ex</span>
+          </div>
+          <span id="fx-provider" class="badge badge-neutral">no provider</span>
+          <span id="fx-stale" class="status-pill status-ok">Fresh</span>
+          <button id="btn-refresh-fx" type="button" class="btn btn-secondary btn-sm">Refresh FX</button>
+        </section>
+
+        <section class="bar-group audio-bar" aria-label="Audio tester">
+          <span class="meta-label audio-label">Audio</span>
+          <button id="btn-test-t1" type="button" class="btn btn-tier-1 btn-sm">Test T1</button>
+          <button id="btn-test-t2" type="button" class="btn btn-tier-2 btn-sm">Test T2</button>
+          <button id="btn-test-t3" type="button" class="btn btn-tier-3 btn-sm">Test T3</button>
+          <button id="btn-mute" type="button" class="btn btn-secondary btn-sm" aria-pressed="false">
+            Mute
+          </button>
+        </section>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <section class="panel" aria-labelledby="feed-heading">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2 id="feed-heading" class="panel-title">Live Anomaly Feed</h2>
+            <span id="feed-count" class="count-pill mono">0 hits</span>
+          </div>
+
+          <div class="filter-controls">
+            <label class="filter-field" for="filter-watchlist">
+              <span class="meta-label">Watchlist</span>
+              <select id="filter-watchlist" class="select-input">
+                <option value="">All watchlists</option>
+              </select>
+            </label>
+
+            <div class="filter-field">
+              <span class="meta-label">Min Tier</span>
+              <div id="filter-tier-group" class="segmented" role="group" aria-label="Minimum tier filter">
+                <button type="button" class="seg-btn active" data-min-tier="0">0+</button>
+                <button type="button" class="seg-btn" data-min-tier="1">1+</button>
+                <button type="button" class="seg-btn" data-min-tier="2">2+</button>
+                <button type="button" class="seg-btn" data-min-tier="3">3</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="feed-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Item &amp; Base</th>
+                <th class="num">Listed</th>
+                <th class="num">Pareto Floor</th>
+                <th class="num">Model Floor</th>
+                <th class="num">Effective Floor</th>
+                <th class="num">Discount</th>
+                <th class="num">Savings</th>
+                <th class="num">Roll Top %</th>
+                <th>Mode</th>
+                <th>Tier</th>
+              </tr>
+            </thead>
+            <tbody id="feed-tbody">
+              <tr class="empty-row">
+                <td colspan="11">Waiting for live trade hits...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="watchlists-heading">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2 id="watchlists-heading" class="panel-title">Watchlists &amp; Model Health</h2>
+            <span id="watchlist-count" class="count-pill mono">0 watchlists</span>
+          </div>
+          <button id="btn-reload-watchlists" type="button" class="btn btn-secondary btn-sm">Reload</button>
+        </div>
+
+        <div id="watchlists-grid" class="watchlists-grid">
+          <div class="empty-state">No watchlists bootstrapped yet. Open a PoE2 trade search with the extension to begin.</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
