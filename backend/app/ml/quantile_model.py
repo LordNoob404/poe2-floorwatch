@@ -25,6 +25,7 @@ from app.ml.hierarchy import (
     estimate_pool_shrinkage, model_artifact_path, weighted_mad_sigma, weighted_median,
     weighted_pinball_loss, weighted_quantile,
 )
+from app.ml.model_ladder import fit_winner_model, predict_ladder_logs, run_cv_ladder
 from app.ml.variants import attach_variant_to_rows, discover_mutually_exclusive_variants, extract_variant_tag
 from app.schemas import ExtractedItem, ModelDiagnostics
 
@@ -234,33 +235,20 @@ def train_quantile_model(
     else:
         splits = list(KFold(n_splits=n_splits, shuffle=True, random_state=42).split(X))
 
-    oof_base_20 = np.empty(n_samples, dtype=np.float64)
-    oof_base_50 = np.empty(n_samples, dtype=np.float64)
-    oof_pred_20_obs = np.empty(n_samples, dtype=np.float64)
-    oof_pred_20_fresh = np.empty(n_samples, dtype=np.float64)
-    oof_pred_50 = np.empty(n_samples, dtype=np.float64)
-    for tr_idx, va_idx in splits:
-        tr_h, va_h = [hier_lists[j] for j in tr_idx], [hier_lists[j] for j in va_idx]
-        tr_sw = sample_weights[tr_idx]
-        g20, g50, h20, h50 = _fit_hierarchical_baselines(tr_h, y[tr_idx], sample_weights=tr_sw)
-        tr_b20, tr_b50 = _lookup_baselines(tr_h, g20, g50, h20, h50)
-        va_b20, va_b50 = _lookup_baselines(va_h, g20, g50, h20, h50)
-        fold_q20 = _make_regressor(len(tr_idx), quantile=0.20, monotonic_cst=monotonic_cst)
-        fold_q20.fit(X[tr_idx], y[tr_idx] - tr_b20, sample_weight=tr_sw)
-        fold_q50 = _make_regressor(len(tr_idx), quantile=0.50, monotonic_cst=monotonic_cst)
-        fold_q50.fit(X[tr_idx], y[tr_idx] - tr_b50, sample_weight=tr_sw)
-        X_va_fresh = X[va_idx].copy()
-        X_va_fresh[:, -1] = 0.0
-        oof_base_20[va_idx] = va_b20
-        oof_base_50[va_idx] = va_b50
-        oof_pred_20_obs[va_idx] = va_b20 + fold_q20.predict(X[va_idx])
-        oof_pred_20_fresh[va_idx] = va_b20 + fold_q20.predict(X_va_fresh)
-        oof_pred_50[va_idx] = va_b50 + fold_q50.predict(X[va_idx])
+    cv_res = run_cv_ladder(
+        X=X, y=y, hier_lists=hier_lists, sample_weights=sample_weights,
+        splits=splits, monotonic_cst=monotonic_cst, make_hgbdt_fn=_make_regressor,
+    )
+    model_family: str = cv_res["model_family"]
+    use_gbdt: bool = cv_res["use_gbdt"]
+    cv_pinball: float = cv_res["cv_pinball"]
+    cv_skill_score: float = cv_res["cv_skill_score"]
+    ladder_pinball: dict[str, float] = cv_res["ladder_pinball"]
+    oof_base_20 = cv_res["oof_base_20"]
+    oof_base_50 = cv_res["oof_base_50"]
+    oof_pred_20_fresh = cv_res["oof_pred_20_fresh"]
+    oof_pred_50 = cv_res["oof_pred_50"]
 
-    cv_pinball = weighted_pinball_loss(y, oof_pred_20_obs, sample_weights, quantile=0.20)
-    base_pinball = weighted_pinball_loss(y, oof_base_20, sample_weights, quantile=0.20)
-    cv_skill_score = 1.0 - (cv_pinball / base_pinball) if base_pinball > 1e-9 else 0.0
-    use_gbdt = cv_skill_score >= -0.05
     # Estimate dispersion from P50 residuals (not P20) to avoid inflating/collapsing sigma.
     active_oof_50 = oof_pred_50 if use_gbdt else oof_base_50
     abs_oof_50 = np.abs(y - active_oof_50)
@@ -288,6 +276,9 @@ def train_quantile_model(
     final_q20.fit(X, y - final_base_20, sample_weight=sample_weights)
     final_q50 = _make_regressor(n_samples, quantile=0.50, monotonic_cst=monotonic_cst)
     final_q50.fit(X, y - final_base_50, sample_weight=sample_weights)
+    qrf_model, linear_qr_model = fit_winner_model(
+        model_family, X, y, final_base_20, final_base_50, sample_weights
+    )
 
     buckets: list[dict[str, Any]] = []
     for bk, cnt in sorted(bk_counts.items(), key=lambda kv: (-kv[1], kv[0])):
@@ -312,13 +303,16 @@ def train_quantile_model(
         "n_features": prep["n_features"],
         "diagnostics_extra": {
             "cv_coverage": cv_coverage, "cv_skill_score": cv_skill_score, "oof_sigma": oof_sigma,
-            "cal_shift_log": cal_shift_log, "cqr_z": cqr_z, "use_gbdt": use_gbdt, "buckets": buckets,
-            "negative_mod_warnings": neg_warnings, "top_drivers": top_drivers,
+            "cal_shift_log": cal_shift_log, "cqr_z": cqr_z, "use_gbdt": use_gbdt,
+            "model_family": model_family, "ladder_pinball": ladder_pinball,
+            "buckets": buckets, "negative_mod_warnings": neg_warnings, "top_drivers": top_drivers,
             "variant_hashes": variant_hashes, "variant_labels": variant_labels, "pool_m_sigma": pool_m_sigma,
         },
     }
     bundle: dict[str, Any] = {
-        "search_id": search_id, "use_gbdt": use_gbdt, "model": final_q20, "model_q20": final_q20, "model_q50": final_q50,
+        "search_id": search_id, "use_gbdt": use_gbdt, "model_family": model_family,
+        "ladder_pinball": ladder_pinball, "qrf_model": qrf_model, "linear_qr_model": linear_qr_model,
+        "model": final_q20, "model_q20": final_q20, "model_q50": final_q50,
         "variant_hashes": variant_hashes, "variant_labels": variant_labels, "pool_m_sigma": pool_m_sigma,
         "global_q20": global_q20, "global_q50": global_q50,
         "bucket_q20": {bk: hier_q20[bk] for bk in bk_counts if bk in hier_q20},
@@ -372,11 +366,8 @@ def predict_model_details(
         base20 = float(bundle["bucket_q20"].get(chain[0], bundle["global_q20"]))
         base50 = float(bundle["bucket_q50"].get(chain[0], bundle["global_q50"]))
     bucket_sigma = _lookup_hierarchical(chain, bundle["hier_sigma"], global_sigma) if "hier_sigma" in bundle else global_sigma
-    if bundle.get("use_gbdt", True):
-        pred20_log = base20 + float(bundle["model_q20"].predict(x)[0])
-        pred50_log = base50 + float(bundle["model_q50"].predict(x)[0])
-    else:
-        pred20_log, pred50_log = base20, base50
+    p20_arr, p50_arr = predict_ladder_logs(bundle, x, base20, base50)
+    pred20_log, pred50_log = float(p20_arr[0]), float(p50_arr[0])
     eff_sigma = max(_MIN_SIGMA, bucket_sigma)
     if "cqr_z" in bundle:
         shift = float(np.clip(float(bundle["cqr_z"]) * eff_sigma, -0.35, 0.35))

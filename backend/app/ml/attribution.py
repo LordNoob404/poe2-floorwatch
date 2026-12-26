@@ -10,6 +10,7 @@ import numpy as np
 from app.features.corruption import classify_corrupted_rolls
 from app.ml.features_matrix import _candidate_to_vector
 from app.ml.hierarchy import _MIN_SIGMA, _bucket_hierarchy, _lookup_hierarchical
+from app.ml.model_ladder import predict_ladder_logs
 from app.ml.pareto_parse import canonical_enchant_key
 from app.ml.variants import extract_variant_tag
 from app.schemas import ExtractedItem
@@ -95,7 +96,8 @@ def compute_floor_attribution(
         batch[row_i, col_idx] = np.nan
 
     try:
-        preds = np.asarray(bundle["model_q20"].predict(batch), dtype=np.float64)
+        pred20_logs, _ = predict_ladder_logs(bundle, batch, base20, base20)
+        preds = np.asarray(pred20_logs, dtype=np.float64) - base20
     except Exception:
         return FloorAttribution(
             bucket_base_exalt=bucket_base_exalt,
