@@ -7,6 +7,21 @@ from typing import Any, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
+from app.schemas_v2 import (
+    DesiredPref,
+    ListingImportRequest,
+    ListingImportResponse,
+    LogBatchRequest,
+    LogEntry,
+    LogsResponse,
+    MarketPriorSummary,
+    MarketStatusResponse,
+    NormalizedImportItem,
+    RuneValuationResponse,
+    SuggestionActionResponse,
+    WatchlistSuggestion,
+)
+
 
 class TierThresholds(BaseModel):
     """Overridable tier gate thresholds for deal alerts."""
@@ -37,6 +52,11 @@ class WatchlistConfig(BaseModel):
     min_snr_sigma: float = 1.5
     muted: bool = False
     alert_cooldown_sec: int = 0
+    desired_prefs: list[DesiredPref] = Field(default_factory=list)
+    alert_gate_mode: Literal["market_only", "fit_and_deal", "require_desired_mins"] = "market_only"
+    min_fit_score: float = 0.0
+    focus_training_on_desired: bool = False
+    use_net_rune_price: bool = False
 
 
 class ExtractedItem(BaseModel):
@@ -51,6 +71,7 @@ class ExtractedItem(BaseModel):
     price_amount: float | None = None
     price_currency: str | None = None
     has_buyout_fee: bool = False
+    identified: bool = True
     corrupted: bool = False
     socket_count: int = 0
     quality: int = 0
@@ -66,6 +87,13 @@ class ExtractedItem(BaseModel):
     fee_gold: int | None = None
     socketed_rune_count: int = 0
     rune_mod_hashes: list[str] = Field(default_factory=list)
+    rune_mod_labels: list[str] = Field(default_factory=list)
+    empty_socket_count: int = 0
+    filled_socket_count: int = 0
+    socketed_rune_names: list[str] = Field(default_factory=list)
+    socketed_gem_details: list[dict[str, Any]] = Field(default_factory=list)
+    socketed_value_exalt: float | None = None
+    net_price_exalt: float | None = None
     local_stats: dict[str, float] = Field(default_factory=dict)
     affix_counts: dict[str, int] = Field(default_factory=dict)
     pseudo_stats: dict[str, float] = Field(default_factory=dict)
@@ -118,6 +146,27 @@ class ScoredHit(BaseModel):
     comparable_ids: list[str] = Field(default_factory=list)
     fx_status: str = "ok"
     alert_dispatched: bool = False
+    indexed_at: str | None = None
+    listing_age_hours: float | None = None
+    identified: bool = True
+    corrupted: bool = False
+    socket_count: int = 0
+    quality: int = 0
+    ilvl: int = 0
+    granted_skill_level: int = 0
+    rune_mods: list[str] = Field(default_factory=list)
+    account_name: str | None = None
+    direct_trade_url: str | None = None
+    broad_seller_url: str | None = None
+    empty_socket_count: int = 0
+    filled_socket_count: int = 0
+    socketed_rune_names: list[str] = Field(default_factory=list)
+    socketed_gem_details: list[dict[str, Any]] = Field(default_factory=list)
+    socketed_value_exalt: float | None = None
+    net_price_exalt: float | None = None
+    player_fit_score: float | None = None
+    desired_roll_top_pct: float | None = None
+    meets_desired_mins: bool | None = None
 
 
 class ModelDiagnostics(BaseModel):
@@ -150,6 +199,7 @@ class BootstrapRequest(BaseModel):
     instant_buyout_only: bool = True
     items: list[dict[str, Any]]
     all_result_ids: list[str] | None = None
+    result_total: int | None = None
 
 
 class BootstrapResponse(BaseModel):
@@ -171,6 +221,66 @@ class LiveHitResponse(BaseModel):
     results: list[ScoredHit]
 
 
+class PassiveIngestRequest(BaseModel):
+    search_id: str
+    league: str
+    search_url: str
+    items: list[dict[str, Any]]
+
+
+class PassiveIngestResponse(BaseModel):
+    harvested: int
+    item_name: str | None = None
+    item_group: str | None = None
+    pool_listing_count: int = 0
+    auto_trained: bool = False
+    model_mode: Literal["dual", "pareto_only"] | None = None
+
+
+class RefreshIdsRequest(BaseModel):
+    all_result_ids: list[str]
+    result_total: int | None = None
+
+
+class RefreshIdsResponse(BaseModel):
+    search_id: str
+    marked_gone: int
+    estimated_sold: int
+
+
+class VerifyCandidate(BaseModel):
+    listing_id: str
+    search_id: str
+    query_id: str
+    lifecycle_status: str = "active"
+    price_exalt: float | None = None
+    indexed_at: str | None = None
+
+
+class VerifyCandidatesResponse(BaseModel):
+    search_id: str
+    candidates: list[VerifyCandidate] = Field(default_factory=list)
+
+
+class VerifySoldItem(BaseModel):
+    listing_id: str
+    status: Literal["present", "gone"]
+    price_amount: float | None = None
+    price_currency: str | None = None
+
+
+class VerifySoldRequest(BaseModel):
+    results: list[VerifySoldItem] = Field(default_factory=list, max_length=200)
+
+
+class VerifySoldResponse(BaseModel):
+    search_id: str
+    verified_present: int
+    verified_gone: int
+    high_confidence_sold: int
+    repriced: int = 0
+
+
 class WatchlistConfigPatch(BaseModel):
     label: str | None = None
     instant_buyout_only: bool | None = None
@@ -181,6 +291,11 @@ class WatchlistConfigPatch(BaseModel):
     min_snr_sigma: float | None = None
     muted: bool | None = None
     alert_cooldown_sec: int | None = None
+    desired_prefs: list[DesiredPref] | None = None
+    alert_gate_mode: Literal["market_only", "fit_and_deal", "require_desired_mins"] | None = None
+    min_fit_score: float | None = None
+    focus_training_on_desired: bool | None = None
+    use_net_rune_price: bool | None = None
 
 
 class BucketDiagnostic(BaseModel):
@@ -191,6 +306,9 @@ class BucketDiagnostic(BaseModel):
     p20_exalt: float
     p50_exalt: float
     oof_sigma: float
+    sold_24h: int = 0
+    median_time_to_sell_hours: float | None = None
+    median_clearing_exalt: float | None = None
 
 
 class DriftStatus(BaseModel):
@@ -242,6 +360,9 @@ class WatchlistSummary(BaseModel):
     created_at: str
     last_bootstrapped_at: str | None = None
     listing_count: int = 0
+    item_name: str | None = None
+    item_group: str | None = None
+    pool_listing_count: int | None = None
     model_mode: Literal["dual", "pareto_only"] | None = None
     cv_pinball_loss: float | None = None
     cv_mdape: float | None = None
@@ -253,6 +374,7 @@ class WatchlistSummary(BaseModel):
     buckets: list[BucketDiagnostic] = Field(default_factory=list)
     drift: DriftStatus | None = None
     negative_mod_warnings: list[str] = Field(default_factory=list)
+    market_prior: MarketPriorSummary | None = None
 
 
 class FXSnapshot(BaseModel):

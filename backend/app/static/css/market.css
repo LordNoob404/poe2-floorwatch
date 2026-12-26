@@ -1,0 +1,131 @@
+/* Watchlists Header Actions */
+.wl-header-actions { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Market Prior Strip */
+.mp-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 10px;
+  background: var(--bg-detail);
+  border: 1px solid var(--border);
+  border-left: 3px solid #38bdf8;
+  border-radius: var(--radius-sm);
+}
+
+.mp-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mp-provider { font-size: 10px; padding: 1px 6px; }
+.mp-provider-ninja { background: rgba(245, 158, 11, 0.14); color: #fcd34d; border-color: rgba(245, 158, 11, 0.35); }
+.mp-provider-scout { background: rgba(56, 189, 248, 0.14); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); }
+.mp-provider-both { background: rgba(167, 139, 250, 0.14); color: #ddd6fe; border-color: rgba(167, 139, 250, 0.35); }
+.mp-value { font-size: 12px; font-weight: 700; color: var(--text); }
+.mp-trend { font-size: 11px; font-weight: 700; }
+.mp-trend-up { color: #4ade80; }
+.mp-trend-down { color: #f87171; }
+.mp-trend-flat { color: var(--text-muted); }
+
+.mp-sparkline { margin-left: auto; flex-shrink: 0; overflow: visible; }
+.mp-spark-up polyline { stroke: #4ade80; }
+.mp-spark-up circle { fill: #4ade80; }
+.mp-spark-down polyline { stroke: #f87171; }
+.mp-spark-down circle { fill: #f87171; }
+.mp-spark-flat polyline { stroke: var(--text-muted); }
+.mp-spark-flat circle { fill: var(--text-muted); }
+
+.mp-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mp-stats { font-size: 11px; color: var(--text-muted); }
+.mp-discrepancy { font-size: 10px; padding: 1px 6px; }
+
+/* Import Modal Dialog */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(5, 7, 11, 0.76);
+  backdrop-filter: blur(3px);
+}
+.modal-backdrop[hidden] { display: none; }
+
+.modal-dialog {
+  width: min(640px, 100%);
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+}
+.modal-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--text); }
+
+.modal-close {
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-muted);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.modal-close:hover { color: var(--text); border-color: var(--border-strong); background: var(--bg-hover); }
+
+.modal-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+.modal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.modal-field { display: flex; flex-direction: column; gap: 4px; }
+
+.modal-input,
+.modal-textarea {
+  width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 6px 9px;
+  font-family: inherit;
+  font-size: 12px;
+}
+.modal-textarea { font-family: var(--font-mono); min-height: 150px; resize: vertical; line-height: 1.4; }
+.modal-input:focus, .modal-textarea:focus { outline: none; border-color: var(--accent); }
+
+.modal-file-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.modal-file-meta { font-size: 11px; color: var(--text-muted); }
+
+.import-status {
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-detail);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.import-status[hidden] { display: none; }
+.import-status.ok { border-color: rgba(34, 197, 94, 0.4); background: var(--ok-bg); color: #86efac; }
+.import-status.err { border-color: rgba(239, 68, 68, 0.45); background: var(--danger-bg); color: #fca5a5; }
+
+.modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 600px) {
+  .modal-grid { grid-template-columns: 1fr; }
+}

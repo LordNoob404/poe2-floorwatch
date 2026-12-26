@@ -862,3 +862,101 @@ def test_v12_v13_e2e_discrete_dp_dedup_survival_and_lifecycle(env) -> None:
     assert deleted.json() == {"deleted": True, "search_id": "V12LC"}
     assert "V12LC" not in app.state.active_cache
     assert client.get("/api/watchlists").json() == []
+
+
+def test_item_name_pooling_across_searches_and_auto_attach(env) -> None:
+    client, app, _ = env
+    pool_full = _build_liminal_pool()
+    # 15 items in Search A, 15 in Search B with 5 overlapping listing_ids -> 25 unique pooled
+    search_a_items = pool_full[:15]
+    search_b_items = pool_full[10:25]
+
+    r_a = client.post(
+        "/api/watchlists/bootstrap",
+        json={
+            "search_id": "LC_Search_A",
+            "label": "Liminal Coil Cheap",
+            "league": LEAGUE,
+            "search_url": "https://www.pathofexile.com/trade2/search/poe2/LC_Search_A",
+            "items": search_a_items,
+        },
+    )
+    assert r_a.status_code == 200
+    assert r_a.json()["model_mode"] == "pareto_only"  # only 15 items so far
+
+    r_b = client.post(
+        "/api/watchlists/bootstrap",
+        json={
+            "search_id": "LC_Search_B",
+            "label": "Liminal Coil High",
+            "league": LEAGUE,
+            "search_url": "https://www.pathofexile.com/trade2/search/poe2/LC_Search_B",
+            "items": search_b_items,
+        },
+    )
+    assert r_b.status_code == 200
+    assert r_b.json()["model_mode"] == "dual"  # 25 unique pooled >= 20!
+
+    wls = {w["search_id"]: w for w in client.get("/api/watchlists").json()}
+    assert wls["LC_Search_A"]["item_group"] == "unique:liminal coil"
+    assert wls["LC_Search_B"]["item_group"] == "unique:liminal coil"
+    assert wls["LC_Search_A"]["pool_listing_count"] == 25
+    assert wls["LC_Search_B"]["pool_listing_count"] == 25
+    assert wls["LC_Search_A"]["model_mode"] == "dual"
+    assert wls["LC_Search_B"]["model_mode"] == "dual"
+
+    # Unbootstrapped 3rd Live Search for Liminal Coil auto-attaches to the shared pool
+    live_item = pool_full[30]
+    r_c = client.post(
+        "/api/watchlists/LC_Live_Filtered/live-hit",
+        json={
+            "league": LEAGUE,
+            "search_url": "https://www.pathofexile.com/trade2/search/poe2/LC_Live_Filtered/live",
+            "source": "live",
+            "items": [live_item],
+        },
+    )
+    assert r_c.status_code == 200
+    assert r_c.json()["results"][0]["item_name"] == "Liminal Coil"
+    assert r_c.json()["results"][0]["mode"] == "dual"
+
+    # Item-name events filter aggregates across searches
+    r_ev = client.get("/api/events?item_name=Liminal%20Coil")
+    assert r_ev.status_code == 200
+    ev_ids = {e["search_id"] for e in r_ev.json()}
+    assert "LC_Live_Filtered" in ev_ids
+
+    # Rare items stay isolated by search_id (never merged by random rare name)
+    rare_items = [
+        {
+            "id": f"rare_{i}",
+            "listing": {
+                "method": "psapi",
+                "indexed": _now_iso(),
+                "price": {"type": "~b/o", "amount": 50 + i, "currency": "exalted"},
+                "fee": 5000,
+            },
+            "item": {
+                "name": "Dread Band",
+                "baseType": "Gold Ring",
+                "rarity": "Rare",
+                "frameType": 2,
+                "ilvl": 82,
+                "identified": True,
+            },
+        }
+        for i in range(3)
+    ]
+    rr = client.post(
+        "/api/watchlists/bootstrap",
+        json={
+            "search_id": "Rare_Search_1",
+            "label": "Rare Ring",
+            "league": LEAGUE,
+            "search_url": "https://www.pathofexile.com/trade2/search/poe2/Rare_Search_1",
+            "items": rare_items,
+        },
+    )
+    assert rr.status_code == 200
+    wls_after = {w["search_id"]: w for w in client.get("/api/watchlists").json()}
+    assert wls_after["Rare_Search_1"]["item_group"] == "search:Rare_Search_1"

@@ -2,242 +2,158 @@
 
 from __future__ import annotations
 
-import json
 import math
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from app.ml.pareto_parse import (
+    _MIN_BUCKET_COMPARABLES,
+    _MIN_SOFT_BUCKET_COMPARABLES,
+    _RECENCY_HOURS,
+    _SOFT_UTILITY_FRAC,
+    _TOLERANCE_FRAC,
+    _ParsedListing,
+    _build_cand_mods,
+    _dedup_by_seller,
+    _live_age_hours,
+    _load_features,
+    _norm_roll,
+    _parse_age_hours,
+    _robust_floor,
+    make_bucket_key,
+    parse_listing_for_pareto,
+)
 from app.schemas import ExtractedItem
 
-_MIN_BUCKET_COMPARABLES = 3
-_MIN_SOFT_BUCKET_COMPARABLES = 5
-_RECENCY_HOURS = 72.0
-_TOLERANCE_FRAC = 0.02
-_SOFT_UTILITY_FRAC = 0.95
-_OUTLIER_TRIM_MIN_SELECTED = 5
-_OUTLIER_TRIM_RATIO = 0.65
+__all__ = [
+    "_parse_age_hours",
+    "find_pareto_floor",
+    "make_bucket_key",
+    "parse_listing_for_pareto",
+]
 
 
-@dataclass(slots=True)
-class _ParsedListing:
-    listing_id: str
-    price_exalt: float
-    indexed_ts: float | None
-    fallback_age_hours: float
-    skill: int
-    sock: int
-    corr: bool
-    primary_enc: str
-    mod_values: dict[str, float]
-    mod_bounds: dict[str, tuple[float, float]]
-    account_name: str | None = None
-    socketed_rune_count: int = 0
+def _select_eligible(
+    candidate: ExtractedItem,
+    active_listings: list[dict[str, Any]],
+    instant_buyout_only: bool,
+) -> list[_ParsedListing]:
+    cand_skill = int(candidate.granted_skill_level)
+    cand_sock = int(candidate.socket_count)
+    cand_identified = bool(candidate.identified)
+    eligible: list[_ParsedListing] = []
 
-
-def make_bucket_key(
-    granted_skill_level: int,
-    socket_count: int,
-    corrupted: bool,
-    enchant_hashes: list[str],
-) -> str:
-    """Build canonical structural bucket key."""
-    primary = enchant_hashes[0] if enchant_hashes else "none"
-    return f"skill{int(granted_skill_level)}|sock{int(socket_count)}|corr{int(bool(corrupted))}|enc:{primary}"
-
-
-def _load_features(listing: dict[str, Any]) -> dict[str, Any]:
-    raw_features = listing.get("features")
-    if isinstance(raw_features, ExtractedItem):
-        return raw_features.model_dump()
-    if isinstance(raw_features, dict):
-        return raw_features
-    fj = listing.get("features_json")
-    if isinstance(fj, dict):
-        return fj
-    if isinstance(fj, str) and fj:
-        try:
-            parsed = json.loads(fj)
-            if isinstance(parsed, dict):
-                return parsed
-        except (TypeError, ValueError):
-            pass
-    return listing
-
-
-def _parse_indexed_ts(listing: dict[str, Any], feats: dict[str, Any]) -> float | None:
-    indexed = listing.get("indexed_at") or feats.get("indexed_at")
-    if isinstance(indexed, str) and indexed.strip():
-        text = indexed.strip()
-        if text.endswith("Z"):
-            text = text[:-1] + "+00:00"
-        try:
-            dt = datetime.fromisoformat(text)
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            return dt.astimezone(timezone.utc).timestamp()
-        except ValueError:
-            pass
-    return None
-
-
-def _parse_age_hours(
-    listing: dict[str, Any],
-    feats: dict[str, Any],
-    now: datetime | None = None,
-) -> float:
-    indexed_ts = _parse_indexed_ts(listing, feats)
-    if indexed_ts is not None:
-        now_dt = (
-            datetime.now(timezone.utc)
-            if now is None
-            else (now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc))
-        )
-        return max(0.0, (now_dt.timestamp() - indexed_ts) / 3600.0)
-    age = feats.get("age_hours")
-    if isinstance(age, (int, float)) and not isinstance(age, bool):
-        return max(0.0, float(age))
-    return 0.0
-
-
-def _live_age_hours(c: _ParsedListing, now_ts: float) -> float:
-    if c.indexed_ts is not None:
-        return max(0.0, (now_ts - c.indexed_ts) / 3600.0)
-    return c.fallback_age_hours
-
-
-def parse_listing_for_pareto(row: dict[str, Any]) -> _ParsedListing | None:
-    """Parse a listing dict into a reusable `_ParsedListing` with dynamic `indexed_ts`."""
-    if not isinstance(row, dict):
-        return None
-    raw_price = row.get("price_exalt")
-    if raw_price is None or isinstance(raw_price, bool):
-        return None
-    try:
-        price_exalt = float(raw_price)
-    except (TypeError, ValueError):
-        return None
-    if price_exalt <= 0.0:
-        return None
-
-    feats = _load_features(row)
-    row_id = str(row.get("listing_id") or feats.get("listing_id") or "")
-    indexed_ts = _parse_indexed_ts(row, feats)
-    raw_age = feats.get("age_hours")
-    fallback_age_hours = (
-        max(0.0, float(raw_age))
-        if isinstance(raw_age, (int, float)) and not isinstance(raw_age, bool)
-        else 0.0
-    )
-
-    skill = int(feats.get("granted_skill_level") or 0)
-    sock = int(feats.get("socket_count") or 0)
-    corr = bool(feats.get("corrupted", False))
-
-    raw_encs = feats.get("enchant_hashes")
-    enc_list = raw_encs if isinstance(raw_encs, list) else []
-    primary_enc = str(enc_list[0]) if enc_list else "none"
-
-    raw_mvals = feats.get("mod_values")
-    mod_values: dict[str, float] = {}
-    if isinstance(raw_mvals, dict):
-        for h, v in raw_mvals.items():
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
-                mod_values[str(h)] = float(v)
-
-    raw_acct = feats.get("account_name")
-    if not isinstance(raw_acct, str):
-        raw_acct = row.get("account_name")
-    account_name = raw_acct.strip() if isinstance(raw_acct, str) and raw_acct.strip() else None
-
-    socketed_rune_count = int(feats.get("socketed_rune_count") or 0)
-
-    return _ParsedListing(
-        listing_id=row_id,
-        price_exalt=price_exalt,
-        indexed_ts=indexed_ts,
-        fallback_age_hours=fallback_age_hours,
-        skill=skill,
-        sock=sock,
-        corr=corr,
-        primary_enc=primary_enc,
-        mod_values=mod_values,
-        mod_bounds=_coerce_bounds(feats.get("mod_bounds")),
-        account_name=account_name,
-        socketed_rune_count=socketed_rune_count,
-    )
-
-
-def _dedup_by_seller(selected: list[_ParsedListing]) -> list[_ParsedListing]:
-    """Keep only the lowest-priced listing per seller (`account_name`); keep anonymous listings."""
-    seen_sellers: set[str] = set()
-    deduped: list[_ParsedListing] = []
-    for c in selected:
-        if c.account_name:
-            key = c.account_name.strip().lower()
-            if key:
-                if key in seen_sellers:
-                    continue
-                seen_sellers.add(key)
-        deduped.append(c)
-    return deduped
-
-
-def _coerce_bounds(raw: Any) -> dict[str, tuple[float, float]]:
-    if not isinstance(raw, dict):
-        return {}
-    out: dict[str, tuple[float, float]] = {}
-    for h, pair in raw.items():
-        if isinstance(pair, (list, tuple)) and len(pair) == 2:
-            lo, hi = pair
-            if (
-                isinstance(lo, (int, float))
-                and not isinstance(lo, bool)
-                and isinstance(hi, (int, float))
-                and not isinstance(hi, bool)
-            ):
-                flo, fhi = float(lo), float(hi)
-                out[str(h)] = (flo, fhi) if flo <= fhi else (fhi, flo)
-    return out
-
-
-def _robust_floor(selected: list[_ParsedListing]) -> tuple[float, bool]:
-    """Return 1-outlier-resistant floor price and whether the lowest listing was trimmed."""
-    if (
-        len(selected) >= _OUTLIER_TRIM_MIN_SELECTED
-        and selected[0].price_exalt < _OUTLIER_TRIM_RATIO * selected[1].price_exalt
-    ):
-        return (float(selected[1].price_exalt), True)
-    return (float(selected[0].price_exalt), False)
-
-
-def _norm_roll(val: float, lo: float, hi: float, polarity: str) -> float:
-    span = hi - lo
-    if span <= 1e-9:
-        return 1.0
-    raw = (hi - val) / span if polarity == "lower" else (val - lo) / span
-    if raw < 0.0:
-        return 0.0
-    if raw > 1.2:
-        return 1.2
-    return raw
-
-
-def _build_cand_mods(candidate: ExtractedItem) -> list[str]:
-    cand_mods: list[str] = []
-    seen: set[str] = set()
-    for h in candidate.explicit_stat_hashes:
-        if h in candidate.mod_values and h not in seen:
-            seen.add(h)
-            cand_mods.append(h)
-    for h in candidate.enchant_hashes:
-        if h in seen or h not in candidate.mod_values:
+    for row in active_listings:
+        if row.get("fx_status") != "ok":
             continue
+        raw_price = row.get("price_exalt")
+        if raw_price is None or isinstance(raw_price, bool):
+            continue
+        try:
+            price_exalt = float(raw_price)
+        except (TypeError, ValueError):
+            continue
+        if price_exalt <= 0.0:
+            continue
+
+        cached = row.get("_parsed_pareto") if isinstance(row, dict) else None
+        if isinstance(cached, _ParsedListing) and abs(cached.price_exalt - price_exalt) <= 1e-9:
+            if candidate.listing_id and cached.listing_id == candidate.listing_id:
+                continue
+            if cached.identified != cand_identified or cached.skill != cand_skill or cached.sock != cand_sock:
+                continue
+            has_fee = row.get("has_buyout_fee")
+            if instant_buyout_only and has_fee is not None and not bool(has_fee):
+                continue
+            eligible.append(cached)
+            continue
+
+        parsed = parse_listing_for_pareto(row)
+        if parsed is None:
+            continue
+        if isinstance(row, dict):
+            row["_parsed_pareto"] = parsed
+        if candidate.listing_id and parsed.listing_id == candidate.listing_id:
+            continue
+        if parsed.identified != cand_identified:
+            continue
+        has_fee = row.get("has_buyout_fee")
+        if instant_buyout_only and has_fee is not None and not bool(has_fee):
+            continue
+        if instant_buyout_only and has_fee is None and not bool(_load_features(row).get("has_buyout_fee", False)):
+            continue
+        if parsed.skill != cand_skill or parsed.sock != cand_sock:
+            continue
+        eligible.append(parsed)
+    return eligible
+
+
+def _choose_bucket(
+    eligible: list[_ParsedListing],
+    cand_skill: int,
+    cand_sock: int,
+    cand_corr: bool,
+    cand_enc: str,
+    exact_key: str,
+) -> tuple[list[_ParsedListing], str, bool]:
+    exact_comps = [c for c in eligible if c.corr == cand_corr and c.primary_enc == cand_enc]
+    fb1_comps = [c for c in eligible if c.primary_enc == cand_enc]
+    fb1_key = f"skill{cand_skill}|sock{cand_sock}|corr*|enc:{cand_enc}"
+    fb2_key = f"skill{cand_skill}|sock{cand_sock}|corr*|enc:*"
+
+    if len(exact_comps) >= _MIN_BUCKET_COMPARABLES:
+        return exact_comps, exact_key, False
+    if len(fb1_comps) >= _MIN_BUCKET_COMPARABLES:
+        return fb1_comps, fb1_key, True
+    if len(eligible) >= _MIN_BUCKET_COMPARABLES:
+        return eligible, fb2_key, True
+    if len(fb1_comps) > len(exact_comps):
+        if len(eligible) > len(fb1_comps):
+            return eligible, fb2_key, True
+        return fb1_comps, fb1_key, True
+    if len(eligible) > len(exact_comps):
+        return eligible, fb2_key, True
+    return exact_comps, exact_key, False
+
+
+def _compute_mod_ranges(
+    candidate: ExtractedItem,
+    cand_mods: list[str],
+    bucket_comps: list[_ParsedListing],
+) -> tuple[dict[str, tuple[float, float]], dict[str, float]]:
+    spans: dict[str, float] = {}
+    range_bounds: dict[str, tuple[float, float]] = {}
+    for h in cand_mods:
+        cand_val = float(candidate.mod_values[h])
+        known_bounds: tuple[float, float] | None = None
         bounds = candidate.mod_bounds.get(h)
-        if bounds is not None and len(bounds) == 2 and float(bounds[1]) > float(bounds[0]):
-            seen.add(h)
-            cand_mods.append(h)
-    return cand_mods
+        if bounds is not None and len(bounds) == 2:
+            flo, fhi = float(bounds[0]), float(bounds[1])
+            if flo > fhi:
+                flo, fhi = fhi, flo
+            if fhi > flo:
+                known_bounds = (flo, fhi)
+        obs_min = cand_val
+        obs_max = cand_val
+        for comp in bucket_comps:
+            if h in comp.mod_values:
+                cv = comp.mod_values[h]
+                if cv < obs_min:
+                    obs_min = cv
+                if cv > obs_max:
+                    obs_max = cv
+            if known_bounds is None and h in comp.mod_bounds:
+                lo, hi = comp.mod_bounds[h]
+                if hi > lo:
+                    known_bounds = (lo, hi)
+        if known_bounds is not None:
+            r_lo, r_hi = min(known_bounds[0], obs_min), max(known_bounds[1], obs_max)
+            b_span = r_hi - r_lo
+        else:
+            r_lo, r_hi, b_span = obs_min, obs_max, 0.0
+        range_bounds[h] = (r_lo, r_hi)
+        spans[h] = max(b_span, obs_max - obs_min, 1e-6)
+    return range_bounds, spans
 
 
 def find_pareto_floor(
@@ -265,97 +181,15 @@ def find_pareto_floor(
     )
     now_ts = now_dt.timestamp()
 
-    eligible: list[_ParsedListing] = []
-    for row in active_listings:
-        if row.get("fx_status") != "ok":
-            continue
-        raw_price = row.get("price_exalt")
-        if raw_price is None or isinstance(raw_price, bool):
-            continue
-        try:
-            price_exalt = float(raw_price)
-        except (TypeError, ValueError):
-            continue
-        if price_exalt <= 0.0:
-            continue
-
-        cached = row.get("_parsed_pareto") if isinstance(row, dict) else None
-        if isinstance(cached, _ParsedListing) and abs(cached.price_exalt - price_exalt) <= 1e-9:
-            if candidate.listing_id and cached.listing_id == candidate.listing_id:
-                continue
-            if cached.skill != cand_skill or cached.sock != cand_sock:
-                continue
-            has_fee = row.get("has_buyout_fee")
-            if instant_buyout_only and has_fee is not None and not bool(has_fee):
-                continue
-            eligible.append(cached)
-            continue
-
-        parsed = parse_listing_for_pareto(row)
-        if parsed is None:
-            continue
-        if isinstance(row, dict):
-            row["_parsed_pareto"] = parsed
-
-        if candidate.listing_id and parsed.listing_id == candidate.listing_id:
-            continue
-        has_fee = row.get("has_buyout_fee")
-        if instant_buyout_only and has_fee is not None and not bool(has_fee):
-            continue
-        if instant_buyout_only and has_fee is None:
-            feats = _load_features(row)
-            if not bool(feats.get("has_buyout_fee", False)):
-                continue
-
-        if parsed.skill != cand_skill or parsed.sock != cand_sock:
-            continue
-
-        eligible.append(parsed)
-
-    exact_comps = [
-        c
-        for c in eligible
-        if c.corr == cand_corr and c.primary_enc == cand_enc
-    ]
-    fb1_comps = [
-        c
-        for c in eligible
-        if c.primary_enc == cand_enc
-    ]
-    fb2_comps = eligible
-
-    fb1_key = f"skill{cand_skill}|sock{cand_sock}|corr*|enc:{cand_enc}"
-    fb2_key = f"skill{cand_skill}|sock{cand_sock}|corr*|enc:*"
-
-    if len(exact_comps) >= _MIN_BUCKET_COMPARABLES:
-        bucket_comps = exact_comps
-        bucket_key = exact_key
-        bucket_fallback = False
-    elif len(fb1_comps) >= _MIN_BUCKET_COMPARABLES:
-        bucket_comps = fb1_comps
-        bucket_key = fb1_key
-        bucket_fallback = True
-    elif len(fb2_comps) >= _MIN_BUCKET_COMPARABLES:
-        bucket_comps = fb2_comps
-        bucket_key = fb2_key
-        bucket_fallback = True
-    elif len(fb1_comps) > len(exact_comps):
-        if len(fb2_comps) > len(fb1_comps):
-            bucket_comps = fb2_comps
-            bucket_key = fb2_key
-        else:
-            bucket_comps = fb1_comps
-            bucket_key = fb1_key
-        bucket_fallback = True
-    elif len(fb2_comps) > len(exact_comps):
-        bucket_comps = fb2_comps
-        bucket_key = fb2_key
-        bucket_fallback = True
-    else:
-        bucket_comps = exact_comps
-        bucket_key = exact_key
-        bucket_fallback = False
-
+    eligible = _select_eligible(candidate, active_listings, instant_buyout_only)
+    cand_empty = int(getattr(candidate, "empty_socket_count", 0) or 0)
+    if cand_sock > 0 and cand_empty > 0:
+        empty_matches = [c for c in eligible if c.empty_socket_count == cand_empty]
+        if len(empty_matches) >= _MIN_BUCKET_COMPARABLES:
+            eligible = empty_matches
+    bucket_comps, bucket_key, bucket_fallback = _choose_bucket(
+        eligible, cand_skill, cand_sock, cand_corr, cand_enc, exact_key
+    )
     if not bucket_comps:
         return {
             "bucket_key": bucket_key,
@@ -369,47 +203,31 @@ def find_pareto_floor(
 
     cand_mods = _build_cand_mods(candidate)
     if cand_mods:
-        if candidate.rarity == "rare" and len(cand_mods) >= 4:
-            min_coverage = math.ceil(0.8 * len(cand_mods))
-        else:
-            min_coverage = len(cand_mods)
+        min_coverage = math.ceil(0.8 * len(cand_mods)) if (candidate.rarity == "rare" and len(cand_mods) >= 4) else len(cand_mods)
     else:
         min_coverage = 0
 
-    # Precompute bounds/spans for candidate mods using known bounds and observed bucket range.
-    spans: dict[str, float] = {}
-    range_bounds: dict[str, tuple[float, float]] = {}
-    for h in cand_mods:
-        cand_val = float(candidate.mod_values[h])
-        known_bounds: tuple[float, float] | None = None
-        bounds = candidate.mod_bounds.get(h)
-        if bounds is not None and len(bounds) == 2:
-            flo, fhi = float(bounds[0]), float(bounds[1])
-            if flo > fhi:
-                flo, fhi = fhi, flo
-            if fhi > flo:
-                known_bounds = (flo, fhi)
-        obs_min = cand_val
-        obs_max = cand_val
-        for comp in bucket_comps:
-            if h in comp.mod_values:
-                cv = comp.mod_values[h]
-                if cv < obs_min:
-                    obs_min = cv
-                if cv > obs_max:
-                    obs_max = cv
-            if known_bounds is None and h in comp.mod_bounds:
-                lo, hi = comp.mod_bounds[h]
-                if hi > lo:
-                    known_bounds = (lo, hi)
-        if known_bounds is not None:
-            r_lo, r_hi = known_bounds
-            b_span = r_hi - r_lo
-        else:
-            r_lo, r_hi = obs_min, obs_max
-            b_span = 0.0
-        range_bounds[h] = (r_lo, r_hi)
-        spans[h] = max(b_span, obs_max - obs_min, 1e-6)
+    range_bounds, spans = _compute_mod_ranges(candidate, cand_mods, bucket_comps)
+
+    def _find_soft_matches(cov_list: list[tuple[_ParsedListing, list[str]]]) -> list[_ParsedListing]:
+        matches: list[_ParsedListing] = []
+        for comp, shared in cov_list:
+            if not shared:
+                continue
+            total_w = 0.0
+            cand_u_num = 0.0
+            comp_u_num = 0.0
+            for h in shared:
+                raw_w = weights.get(h, 1.0)
+                w = float(raw_w) if isinstance(raw_w, (int, float)) and math.isfinite(raw_w) and raw_w >= 0.0 else 1.0
+                pol = polarities.get(h, "higher")
+                r_lo, r_hi = range_bounds[h]
+                cand_u_num += w * _norm_roll(float(candidate.mod_values[h]), r_lo, r_hi, pol)
+                comp_u_num += w * _norm_roll(comp.mod_values[h], r_lo, r_hi, pol)
+                total_w += w
+            if total_w > 0.0 and (comp_u_num / total_w) >= _SOFT_UTILITY_FRAC * (cand_u_num / total_w):
+                matches.append(comp)
+        return matches
 
     dominating: list[_ParsedListing] = []
     coverage_eligible: list[tuple[_ParsedListing, list[str]]] = []
@@ -427,46 +245,25 @@ def find_pareto_floor(
                 if comp_val > cand_val + tol:
                     is_dom = False
                     break
-            else:
-                if comp_val < cand_val - tol:
-                    is_dom = False
-                    break
+            elif comp_val < cand_val - tol:
+                is_dom = False
+                break
         if is_dom:
             dominating.append(comp)
 
-    if not dominating:
-        # Soft utility-ball fallback when strict Pareto finds no dominating listings.
-        if len(bucket_comps) >= _MIN_SOFT_BUCKET_COMPARABLES and cand_mods:
-            soft_matches: list[_ParsedListing] = []
-            for comp, shared in coverage_eligible:
-                if not shared:
-                    continue
-                total_w = 0.0
-                cand_u_num = 0.0
-                comp_u_num = 0.0
-                for h in shared:
-                    raw_w = weights.get(h, 1.0)
-                    w = float(raw_w) if isinstance(raw_w, (int, float)) and math.isfinite(raw_w) and raw_w >= 0.0 else 1.0
-                    pol = polarities.get(h, "higher")
-                    r_lo, r_hi = range_bounds[h]
-                    cand_norm = _norm_roll(float(candidate.mod_values[h]), r_lo, r_hi, pol)
-                    comp_norm = _norm_roll(comp.mod_values[h], r_lo, r_hi, pol)
-                    cand_u_num += w * cand_norm
-                    comp_u_num += w * comp_norm
-                    total_w += w
-                if total_w <= 0.0:
-                    continue
-                u_cand = cand_u_num / total_w
-                u_comp = comp_u_num / total_w
-                if u_comp >= _SOFT_UTILITY_FRAC * u_cand:
-                    soft_matches.append(comp)
+    def _select_and_floor(items: list[_ParsedListing]) -> tuple[list[_ParsedListing], float, bool]:
+        recent = [c for c in items if _live_age_hours(c, now_ts) <= _RECENCY_HOURS]
+        selected = recent if recent else items
+        selected.sort(key=lambda c: c.price_exalt)
+        selected = _dedup_by_seller(selected)
+        floor_val, trimmed = _robust_floor(selected)
+        return selected, floor_val, trimmed
 
+    if not dominating:
+        if len(bucket_comps) >= _MIN_SOFT_BUCKET_COMPARABLES and cand_mods:
+            soft_matches = _find_soft_matches(coverage_eligible)
             if soft_matches:
-                recent_soft = [c for c in soft_matches if _live_age_hours(c, now_ts) <= _RECENCY_HOURS]
-                selected_soft = recent_soft if recent_soft else soft_matches
-                selected_soft.sort(key=lambda c: c.price_exalt)
-                selected_soft = _dedup_by_seller(selected_soft)
-                floor_val, trimmed = _robust_floor(selected_soft)
+                selected_soft, floor_val, trimmed = _select_and_floor(soft_matches)
                 return {
                     "bucket_key": bucket_key,
                     "bucket_fallback": bucket_fallback,
@@ -476,7 +273,6 @@ def find_pareto_floor(
                     "pareto_soft": True,
                     "pareto_outlier_trimmed": trimmed,
                 }
-
         return {
             "bucket_key": bucket_key,
             "bucket_fallback": bucket_fallback,
@@ -487,11 +283,23 @@ def find_pareto_floor(
             "pareto_outlier_trimmed": False,
         }
 
-    recent = [c for c in dominating if _live_age_hours(c, now_ts) <= _RECENCY_HOURS]
-    selected = recent if recent else dominating
-    selected.sort(key=lambda c: c.price_exalt)
-    selected = _dedup_by_seller(selected)
-    floor_val, trimmed = _robust_floor(selected)
+    selected, floor_val, trimmed = _select_and_floor(dominating)
+
+    # Guard against lone-listing Pareto mirages (e.g., single 100-div corrupted item).
+    if len(selected) == 1 and len(bucket_comps) >= _MIN_SOFT_BUCKET_COMPARABLES and cand_mods:
+        soft_matches = _find_soft_matches(coverage_eligible)
+        if soft_matches:
+            selected_soft, soft_floor, soft_trimmed = _select_and_floor(soft_matches)
+            if len(selected_soft) >= 2 and soft_floor < floor_val:
+                return {
+                    "bucket_key": bucket_key,
+                    "bucket_fallback": bucket_fallback,
+                    "pareto_floor_exalt": soft_floor,
+                    "comparable_ids": [c.listing_id for c in selected_soft],
+                    "new_market_high_roll": False,
+                    "pareto_soft": True,
+                    "pareto_outlier_trimmed": soft_trimmed,
+                }
 
     return {
         "bucket_key": bucket_key,

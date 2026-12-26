@@ -1,0 +1,3779 @@
+{
+  "id": "real_poe2_sample",
+  "result": [
+    {
+      "id": "real_lc_01_cheapest_l19",
+      "listing": {
+        "method": "psapi",
+        "indexed": "2026-12-26T04:24:27Z",
+        "stash": {
+          "name": "Trade",
+          "x": 8,
+          "y": 3
+        },
+        "price": {
+          "type": "~b/o",
+          "amount": 4,
+          "currency": "exalted"
+        },
+        "fee": 21311,
+        "account": {
+          "name": "anon_seller_01"
+        }
+      },
+      "item": {
+        "realm": "poe2",
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9PbmVIYW5kV2VhcG9ucy9XYW5kcy9VbmlxdWVzL0NvaWxPZlVuZG9pbmciLCJ3IjoxLCJoIjozLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/4e9942d0bc/CoilOfUndoing.png",
+        "league": "Conquerors of Wraeclast",
+        "id": "item_real_lc_01",
+        "sockets": [],
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "ilvl": 84,
+        "identified": true,
+        "note": "~price 4 exalted",
+        "properties": [
+          {
+            "name": "[Wand]",
+            "values": [],
+            "displayMode": 0,
+            "type": 109
+          }
+        ],
+        "requirements": [
+          {
+            "name": "Level",
+            "values": [
+              [
+                "65",
+                0
+              ]
+            ],
+            "displayMode": 0,
+            "type": 62
+          },
+          {
+            "name": "[Intelligence|Int]",
+            "values": [
+              [
+                "114",
+                0
+              ]
+            ],
+            "displayMode": 1,
+            "type": 65
+          }
+        ],
+        "grantedSkills": [
+          {
+            "name": "Grants Skill",
+            "values": [
+              [
+                "Level 19 Coiling Bolts",
+                25
+              ]
+            ],
+            "displayMode": 0,
+            "icon": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "domain": "skill",
+            "hash": "stat.skill.coiling_bolts"
+          }
+        ],
+        "explicitMods": [
+          {
+            "description": "Spell Hits [Gain] 24% of Damage as Extra [Chaos] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2653175601",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "Spell Hits [Gain] 27% of Damage as Extra [Physical] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1548338404",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "50% more [Spell] Damage",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_586295982",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "43",
+                    "max": "53"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "7% increased Cast Speed",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2891184298",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "7",
+                    "max": "13"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[BuffMagnitude|Magnitudes] of [Curse|Curses] you inflict are zero",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2939415499",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "-100",
+                    "max": "-100"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[Curse|Curses] you inflict ignore [Curse] limit",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1793470535",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "1",
+                    "max": "1"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "flavourText": [
+          "In that moment, Viridi's bones became \r",
+          "branches, weaving over the Darkness. \r",
+          "She coiled around the nothing, \r",
+          "trapping it within her everything."
+        ],
+        "frameType": 3,
+        "frameTypeId": "Unique",
+        "socketedItems": [
+          {
+            "realm": "poe2",
+            "verified": true,
+            "w": 1,
+            "h": 1,
+            "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9OZXcvQmxhbmtHZW0iLCJ3IjoxLCJoIjoxLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/250ec3ed08/BlankGem.png",
+            "support": false,
+            "league": "Conquerors of Wraeclast",
+            "gemSockets": [
+              "W",
+              "W",
+              "W",
+              "W"
+            ],
+            "sockets": [
+              {
+                "group": 0,
+                "type": "gem"
+              },
+              {
+                "group": 1,
+                "type": "gem"
+              },
+              {
+                "group": 2,
+                "type": "gem"
+              },
+              {
+                "group": 3,
+                "type": "gem"
+              }
+            ],
+            "name": "",
+            "typeLine": "Coiling Bolts",
+            "baseType": "Coiling Bolts",
+            "ilvl": 0,
+            "identified": true,
+            "properties": [
+              {
+                "name": "[Spell], [Projectile], [Physical], [Chaos], [Repeat|Repeatable]",
+                "values": [],
+                "displayMode": 0
+              },
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "19",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 5
+              },
+              {
+                "name": "Cost",
+                "values": [
+                  [
+                    "0 Mana",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "Cast Time",
+                "values": [
+                  [
+                    "1.00s",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "[Critical|Critical Hit] Chance",
+                "values": [
+                  [
+                    "9.00%",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              }
+            ],
+            "requirements": [
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "84",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 62
+              },
+              {
+                "name": "[Intelligence|Int]",
+                "values": [
+                  [
+                    "147",
+                    0
+                  ]
+                ],
+                "displayMode": 1,
+                "type": 65
+              }
+            ],
+            "secDescrText": "Simultaneously fires a [Physical] [Projectile] and a [Chaos] [Projectile] at the target. These projectiles [Chain] through any number of [Curse|Cursed] targets.",
+            "gemTabs": [
+              {
+                "name": "Physical",
+                "pages": [
+                  {
+                    "stats": [
+                      "Deals 245 to 367 [Physical|Physical] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Physical"
+                  },
+                  {
+                    "properties": [],
+                    "stats": [
+                      "Deals 214 to 398 [Chaos|Chaos] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Chaos"
+                  }
+                ]
+              }
+            ],
+            "gemSkill": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "descrText": "Skills can be managed in the Skills Panel.",
+            "frameType": 4,
+            "frameTypeId": "Gem",
+            "socketedItems": []
+          }
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              [
+                "explicit.stat_2653175601",
+                [
+                  0
+                ]
+              ],
+              [
+                "explicit.stat_1548338404",
+                [
+                  1
+                ]
+              ],
+              [
+                "explicit.stat_586295982",
+                [
+                  2
+                ]
+              ],
+              [
+                "explicit.stat_2891184298",
+                [
+                  3
+                ]
+              ],
+              [
+                "explicit.stat_2939415499",
+                [
+                  4
+                ]
+              ],
+              [
+                "explicit.stat_1793470535",
+                [
+                  5
+                ]
+              ]
+            ],
+            "skill": [
+              [
+                "skill.coiling_bolts",
+                null
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "real_lc_02_mid_l19",
+      "listing": {
+        "method": "psapi",
+        "indexed": "2026-12-26T03:13:40Z",
+        "stash": {
+          "name": "Trade",
+          "x": 10,
+          "y": 4
+        },
+        "price": {
+          "type": "~b/o",
+          "amount": 6,
+          "currency": "exalted"
+        },
+        "fee": 21311,
+        "account": {
+          "name": "anon_seller_02"
+        }
+      },
+      "item": {
+        "realm": "poe2",
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9PbmVIYW5kV2VhcG9ucy9XYW5kcy9VbmlxdWVzL0NvaWxPZlVuZG9pbmciLCJ3IjoxLCJoIjozLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/4e9942d0bc/CoilOfUndoing.png",
+        "league": "Conquerors of Wraeclast",
+        "id": "item_real_lc_02",
+        "sockets": [],
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "ilvl": 84,
+        "identified": true,
+        "note": "~price 6 exalted",
+        "properties": [
+          {
+            "name": "[Wand]",
+            "values": [],
+            "displayMode": 0,
+            "type": 109
+          }
+        ],
+        "requirements": [
+          {
+            "name": "Level",
+            "values": [
+              [
+                "65",
+                0
+              ]
+            ],
+            "displayMode": 0,
+            "type": 62
+          },
+          {
+            "name": "[Intelligence|Int]",
+            "values": [
+              [
+                "114",
+                0
+              ]
+            ],
+            "displayMode": 1,
+            "type": 65
+          }
+        ],
+        "grantedSkills": [
+          {
+            "name": "Grants Skill",
+            "values": [
+              [
+                "Level 19 Coiling Bolts",
+                25
+              ]
+            ],
+            "displayMode": 0,
+            "icon": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "domain": "skill",
+            "hash": "stat.skill.coiling_bolts"
+          }
+        ],
+        "explicitMods": [
+          {
+            "description": "Spell Hits [Gain] 25% of Damage as Extra [Chaos] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2653175601",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "Spell Hits [Gain] 27% of Damage as Extra [Physical] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1548338404",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "44% more [Spell] Damage",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_586295982",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "43",
+                    "max": "53"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "12% increased Cast Speed",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2891184298",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "7",
+                    "max": "13"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[BuffMagnitude|Magnitudes] of [Curse|Curses] you inflict are zero",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2939415499",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "-100",
+                    "max": "-100"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[Curse|Curses] you inflict ignore [Curse] limit",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1793470535",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "1",
+                    "max": "1"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "flavourText": [
+          "In that moment, Viridi's bones became \r",
+          "branches, weaving over the Darkness. \r",
+          "She coiled around the nothing, \r",
+          "trapping it within her everything."
+        ],
+        "frameType": 3,
+        "frameTypeId": "Unique",
+        "socketedItems": [
+          {
+            "realm": "poe2",
+            "verified": true,
+            "w": 1,
+            "h": 1,
+            "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9OZXcvQmxhbmtHZW0iLCJ3IjoxLCJoIjoxLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/250ec3ed08/BlankGem.png",
+            "support": false,
+            "league": "Conquerors of Wraeclast",
+            "gemSockets": [
+              "W",
+              "W",
+              "W",
+              "W"
+            ],
+            "sockets": [
+              {
+                "group": 0,
+                "type": "gem"
+              },
+              {
+                "group": 1,
+                "type": "gem"
+              },
+              {
+                "group": 2,
+                "type": "gem"
+              },
+              {
+                "group": 3,
+                "type": "gem"
+              }
+            ],
+            "name": "",
+            "typeLine": "Coiling Bolts",
+            "baseType": "Coiling Bolts",
+            "ilvl": 0,
+            "identified": true,
+            "properties": [
+              {
+                "name": "[Spell], [Projectile], [Physical], [Chaos], [Repeat|Repeatable]",
+                "values": [],
+                "displayMode": 0
+              },
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "19",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 5
+              },
+              {
+                "name": "Cost",
+                "values": [
+                  [
+                    "0 Mana",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "Cast Time",
+                "values": [
+                  [
+                    "1.00s",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "[Critical|Critical Hit] Chance",
+                "values": [
+                  [
+                    "9.00%",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              }
+            ],
+            "requirements": [
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "84",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 62
+              },
+              {
+                "name": "[Intelligence|Int]",
+                "values": [
+                  [
+                    "147",
+                    0
+                  ]
+                ],
+                "displayMode": 1,
+                "type": 65
+              }
+            ],
+            "secDescrText": "Simultaneously fires a [Physical] [Projectile] and a [Chaos] [Projectile] at the target. These projectiles [Chain] through any number of [Curse|Cursed] targets.",
+            "gemTabs": [
+              {
+                "name": "Physical",
+                "pages": [
+                  {
+                    "stats": [
+                      "Deals 245 to 367 [Physical|Physical] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Physical"
+                  },
+                  {
+                    "properties": [],
+                    "stats": [
+                      "Deals 214 to 398 [Chaos|Chaos] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Chaos"
+                  }
+                ]
+              }
+            ],
+            "gemSkill": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "descrText": "Skills can be managed in the Skills Panel.",
+            "frameType": 4,
+            "frameTypeId": "Gem",
+            "socketedItems": []
+          }
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              [
+                "explicit.stat_2653175601",
+                [
+                  0
+                ]
+              ],
+              [
+                "explicit.stat_1548338404",
+                [
+                  1
+                ]
+              ],
+              [
+                "explicit.stat_586295982",
+                [
+                  2
+                ]
+              ],
+              [
+                "explicit.stat_2891184298",
+                [
+                  3
+                ]
+              ],
+              [
+                "explicit.stat_2939415499",
+                [
+                  4
+                ]
+              ],
+              [
+                "explicit.stat_1793470535",
+                [
+                  5
+                ]
+              ]
+            ],
+            "skill": [
+              [
+                "skill.coiling_bolts",
+                null
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "real_lc_03_high_l19",
+      "listing": {
+        "method": "psapi",
+        "indexed": "2026-12-26T04:15:14Z",
+        "stash": {
+          "name": "Trade",
+          "x": 4,
+          "y": 6
+        },
+        "price": {
+          "type": "~b/o",
+          "amount": 5,
+          "currency": "exalted"
+        },
+        "fee": 21311,
+        "account": {
+          "name": "anon_seller_03"
+        }
+      },
+      "item": {
+        "realm": "poe2",
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9PbmVIYW5kV2VhcG9ucy9XYW5kcy9VbmlxdWVzL0NvaWxPZlVuZG9pbmciLCJ3IjoxLCJoIjozLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/4e9942d0bc/CoilOfUndoing.png",
+        "league": "Conquerors of Wraeclast",
+        "id": "item_real_lc_03",
+        "sockets": [],
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "ilvl": 84,
+        "identified": true,
+        "note": "~price 5 exalted",
+        "properties": [
+          {
+            "name": "[Wand]",
+            "values": [],
+            "displayMode": 0,
+            "type": 109
+          }
+        ],
+        "requirements": [
+          {
+            "name": "Level",
+            "values": [
+              [
+                "65",
+                0
+              ]
+            ],
+            "displayMode": 0,
+            "type": 62
+          },
+          {
+            "name": "[Intelligence|Int]",
+            "values": [
+              [
+                "114",
+                0
+              ]
+            ],
+            "displayMode": 1,
+            "type": 65
+          }
+        ],
+        "grantedSkills": [
+          {
+            "name": "Grants Skill",
+            "values": [
+              [
+                "Level 19 Coiling Bolts",
+                25
+              ]
+            ],
+            "displayMode": 0,
+            "icon": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "domain": "skill",
+            "hash": "stat.skill.coiling_bolts"
+          }
+        ],
+        "explicitMods": [
+          {
+            "description": "Spell Hits [Gain] 30% of Damage as Extra [Chaos] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2653175601",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "Spell Hits [Gain] 28% of Damage as Extra [Physical] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1548338404",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "53% more [Spell] Damage",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_586295982",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "43",
+                    "max": "53"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "13% increased Cast Speed",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2891184298",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "7",
+                    "max": "13"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[BuffMagnitude|Magnitudes] of [Curse|Curses] you inflict are zero",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2939415499",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "-100",
+                    "max": "-100"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[Curse|Curses] you inflict ignore [Curse] limit",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1793470535",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "1",
+                    "max": "1"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "flavourText": [
+          "In that moment, Viridi's bones became \r",
+          "branches, weaving over the Darkness. \r",
+          "She coiled around the nothing, \r",
+          "trapping it within her everything."
+        ],
+        "frameType": 3,
+        "frameTypeId": "Unique",
+        "socketedItems": [
+          {
+            "realm": "poe2",
+            "verified": true,
+            "w": 1,
+            "h": 1,
+            "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9OZXcvQmxhbmtHZW0iLCJ3IjoxLCJoIjoxLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/250ec3ed08/BlankGem.png",
+            "support": false,
+            "league": "Conquerors of Wraeclast",
+            "gemSockets": [
+              "W",
+              "W",
+              "W",
+              "W"
+            ],
+            "sockets": [
+              {
+                "group": 0,
+                "type": "gem"
+              },
+              {
+                "group": 1,
+                "type": "gem"
+              },
+              {
+                "group": 2,
+                "type": "gem"
+              },
+              {
+                "group": 3,
+                "type": "gem"
+              }
+            ],
+            "name": "",
+            "typeLine": "Coiling Bolts",
+            "baseType": "Coiling Bolts",
+            "ilvl": 0,
+            "identified": true,
+            "properties": [
+              {
+                "name": "[Spell], [Projectile], [Physical], [Chaos], [Repeat|Repeatable]",
+                "values": [],
+                "displayMode": 0
+              },
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "19",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 5
+              },
+              {
+                "name": "Cost",
+                "values": [
+                  [
+                    "0 Mana",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "Cast Time",
+                "values": [
+                  [
+                    "1.00s",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "[Critical|Critical Hit] Chance",
+                "values": [
+                  [
+                    "9.00%",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              }
+            ],
+            "requirements": [
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "84",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 62
+              },
+              {
+                "name": "[Intelligence|Int]",
+                "values": [
+                  [
+                    "147",
+                    0
+                  ]
+                ],
+                "displayMode": 1,
+                "type": 65
+              }
+            ],
+            "secDescrText": "Simultaneously fires a [Physical] [Projectile] and a [Chaos] [Projectile] at the target. These projectiles [Chain] through any number of [Curse|Cursed] targets.",
+            "gemTabs": [
+              {
+                "name": "Physical",
+                "pages": [
+                  {
+                    "stats": [
+                      "Deals 245 to 367 [Physical|Physical] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Physical"
+                  },
+                  {
+                    "properties": [],
+                    "stats": [
+                      "Deals 214 to 398 [Chaos|Chaos] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Chaos"
+                  }
+                ]
+              }
+            ],
+            "gemSkill": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "descrText": "Skills can be managed in the Skills Panel.",
+            "frameType": 4,
+            "frameTypeId": "Gem",
+            "socketedItems": []
+          }
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              [
+                "explicit.stat_2653175601",
+                [
+                  0
+                ]
+              ],
+              [
+                "explicit.stat_1548338404",
+                [
+                  1
+                ]
+              ],
+              [
+                "explicit.stat_586295982",
+                [
+                  2
+                ]
+              ],
+              [
+                "explicit.stat_2891184298",
+                [
+                  3
+                ]
+              ],
+              [
+                "explicit.stat_2939415499",
+                [
+                  4
+                ]
+              ],
+              [
+                "explicit.stat_1793470535",
+                [
+                  5
+                ]
+              ]
+            ],
+            "skill": [
+              [
+                "skill.coiling_bolts",
+                null
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "real_lc_04_chaos_l19",
+      "listing": {
+        "method": "psapi",
+        "indexed": "2026-12-24T17:05:40Z",
+        "stash": {
+          "name": "Trade",
+          "x": 5,
+          "y": 2
+        },
+        "price": {
+          "type": "~b/o",
+          "amount": 1,
+          "currency": "chaos"
+        },
+        "fee": 21311,
+        "account": {
+          "name": "anon_seller_04"
+        }
+      },
+      "item": {
+        "realm": "poe2",
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9PbmVIYW5kV2VhcG9ucy9XYW5kcy9VbmlxdWVzL0NvaWxPZlVuZG9pbmciLCJ3IjoxLCJoIjozLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/4e9942d0bc/CoilOfUndoing.png",
+        "league": "Conquerors of Wraeclast",
+        "id": "item_real_lc_04",
+        "sockets": [],
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "ilvl": 84,
+        "identified": true,
+        "note": "~price 1 chaos",
+        "properties": [
+          {
+            "name": "[Wand]",
+            "values": [],
+            "displayMode": 0,
+            "type": 109
+          }
+        ],
+        "requirements": [
+          {
+            "name": "Level",
+            "values": [
+              [
+                "65",
+                0
+              ]
+            ],
+            "displayMode": 0,
+            "type": 62
+          },
+          {
+            "name": "[Intelligence|Int]",
+            "values": [
+              [
+                "114",
+                0
+              ]
+            ],
+            "displayMode": 1,
+            "type": 65
+          }
+        ],
+        "grantedSkills": [
+          {
+            "name": "Grants Skill",
+            "values": [
+              [
+                "Level 19 Coiling Bolts",
+                25
+              ]
+            ],
+            "displayMode": 0,
+            "icon": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "domain": "skill",
+            "hash": "stat.skill.coiling_bolts"
+          }
+        ],
+        "explicitMods": [
+          {
+            "description": "Spell Hits [Gain] 30% of Damage as Extra [Chaos] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2653175601",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "Spell Hits [Gain] 29% of Damage as Extra [Physical] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1548338404",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "45% more [Spell] Damage",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_586295982",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "43",
+                    "max": "53"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "8% increased Cast Speed",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2891184298",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "7",
+                    "max": "13"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[BuffMagnitude|Magnitudes] of [Curse|Curses] you inflict are zero",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2939415499",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "-100",
+                    "max": "-100"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[Curse|Curses] you inflict ignore [Curse] limit",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1793470535",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "1",
+                    "max": "1"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "flavourText": [
+          "In that moment, Viridi's bones became \r",
+          "branches, weaving over the Darkness. \r",
+          "She coiled around the nothing, \r",
+          "trapping it within her everything."
+        ],
+        "frameType": 3,
+        "frameTypeId": "Unique",
+        "socketedItems": [
+          {
+            "realm": "poe2",
+            "verified": true,
+            "w": 1,
+            "h": 1,
+            "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9OZXcvQmxhbmtHZW0iLCJ3IjoxLCJoIjoxLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/250ec3ed08/BlankGem.png",
+            "support": false,
+            "league": "Conquerors of Wraeclast",
+            "gemSockets": [
+              "W",
+              "W",
+              "W",
+              "W"
+            ],
+            "sockets": [
+              {
+                "group": 0,
+                "type": "gem"
+              },
+              {
+                "group": 1,
+                "type": "gem"
+              },
+              {
+                "group": 2,
+                "type": "gem"
+              },
+              {
+                "group": 3,
+                "type": "gem"
+              }
+            ],
+            "name": "",
+            "typeLine": "Coiling Bolts",
+            "baseType": "Coiling Bolts",
+            "ilvl": 0,
+            "identified": true,
+            "properties": [
+              {
+                "name": "[Spell], [Projectile], [Physical], [Chaos], [Repeat|Repeatable]",
+                "values": [],
+                "displayMode": 0
+              },
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "19",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 5
+              },
+              {
+                "name": "Cost",
+                "values": [
+                  [
+                    "0 Mana",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "Cast Time",
+                "values": [
+                  [
+                    "1.00s",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "[Critical|Critical Hit] Chance",
+                "values": [
+                  [
+                    "9.00%",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              }
+            ],
+            "requirements": [
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "84",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 62
+              },
+              {
+                "name": "[Intelligence|Int]",
+                "values": [
+                  [
+                    "147",
+                    0
+                  ]
+                ],
+                "displayMode": 1,
+                "type": 65
+              }
+            ],
+            "secDescrText": "Simultaneously fires a [Physical] [Projectile] and a [Chaos] [Projectile] at the target. These projectiles [Chain] through any number of [Curse|Cursed] targets.",
+            "gemTabs": [
+              {
+                "name": "Physical",
+                "pages": [
+                  {
+                    "stats": [
+                      "Deals 245 to 367 [Physical|Physical] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Physical"
+                  },
+                  {
+                    "properties": [],
+                    "stats": [
+                      "Deals 214 to 398 [Chaos|Chaos] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Chaos"
+                  }
+                ]
+              }
+            ],
+            "gemSkill": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "descrText": "Skills can be managed in the Skills Panel.",
+            "frameType": 4,
+            "frameTypeId": "Gem",
+            "socketedItems": []
+          }
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              [
+                "explicit.stat_2653175601",
+                [
+                  0
+                ]
+              ],
+              [
+                "explicit.stat_1548338404",
+                [
+                  1
+                ]
+              ],
+              [
+                "explicit.stat_586295982",
+                [
+                  2
+                ]
+              ],
+              [
+                "explicit.stat_2891184298",
+                [
+                  3
+                ]
+              ],
+              [
+                "explicit.stat_2939415499",
+                [
+                  4
+                ]
+              ],
+              [
+                "explicit.stat_1793470535",
+                [
+                  5
+                ]
+              ]
+            ],
+            "skill": [
+              [
+                "skill.coiling_bolts",
+                null
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "real_lc_05_l18_plain",
+      "listing": {
+        "method": "psapi",
+        "indexed": "2026-12-25T23:20:18Z",
+        "stash": {
+          "name": "Trade",
+          "x": 2,
+          "y": 0
+        },
+        "price": {
+          "type": "~b/o",
+          "amount": 10,
+          "currency": "exalted"
+        },
+        "fee": 21311,
+        "account": {
+          "name": "anon_seller_05"
+        }
+      },
+      "item": {
+        "realm": "poe2",
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9PbmVIYW5kV2VhcG9ucy9XYW5kcy9VbmlxdWVzL0NvaWxPZlVuZG9pbmciLCJ3IjoxLCJoIjozLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/4e9942d0bc/CoilOfUndoing.png",
+        "league": "Conquerors of Wraeclast",
+        "id": "item_real_lc_05",
+        "sockets": [],
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "ilvl": 84,
+        "identified": true,
+        "note": "~price 10 exalted",
+        "properties": [
+          {
+            "name": "[Wand]",
+            "values": [],
+            "displayMode": 0,
+            "type": 109
+          }
+        ],
+        "requirements": [
+          {
+            "name": "Level",
+            "values": [
+              [
+                "65",
+                0
+              ]
+            ],
+            "displayMode": 0,
+            "type": 62
+          },
+          {
+            "name": "[Intelligence|Int]",
+            "values": [
+              [
+                "114",
+                0
+              ]
+            ],
+            "displayMode": 1,
+            "type": 65
+          }
+        ],
+        "grantedSkills": [
+          {
+            "name": "Grants Skill",
+            "values": [
+              [
+                "Level 18 Coiling Bolts",
+                25
+              ]
+            ],
+            "displayMode": 0,
+            "icon": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "domain": "skill",
+            "hash": "stat.skill.coiling_bolts"
+          }
+        ],
+        "explicitMods": [
+          {
+            "description": "Spell Hits [Gain] 29% of Damage as Extra [Chaos] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2653175601",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "Spell Hits [Gain] 24% of Damage as Extra [Physical] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1548338404",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "50% more [Spell] Damage",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_586295982",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "43",
+                    "max": "53"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "8% increased Cast Speed",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2891184298",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "7",
+                    "max": "13"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[BuffMagnitude|Magnitudes] of [Curse|Curses] you inflict are zero",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2939415499",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "-100",
+                    "max": "-100"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[Curse|Curses] you inflict ignore [Curse] limit",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1793470535",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "1",
+                    "max": "1"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "flavourText": [
+          "In that moment, Viridi's bones became \r",
+          "branches, weaving over the Darkness. \r",
+          "She coiled around the nothing, \r",
+          "trapping it within her everything."
+        ],
+        "frameType": 3,
+        "frameTypeId": "Unique",
+        "socketedItems": [
+          {
+            "realm": "poe2",
+            "verified": true,
+            "w": 1,
+            "h": 1,
+            "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9OZXcvQmxhbmtHZW0iLCJ3IjoxLCJoIjoxLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/250ec3ed08/BlankGem.png",
+            "support": false,
+            "league": "Conquerors of Wraeclast",
+            "gemSockets": [
+              "W",
+              "W",
+              "W",
+              "W"
+            ],
+            "sockets": [
+              {
+                "group": 0,
+                "type": "gem"
+              },
+              {
+                "group": 1,
+                "type": "gem"
+              },
+              {
+                "group": 2,
+                "type": "gem"
+              },
+              {
+                "group": 3,
+                "type": "gem"
+              }
+            ],
+            "name": "",
+            "typeLine": "Coiling Bolts",
+            "baseType": "Coiling Bolts",
+            "ilvl": 0,
+            "identified": true,
+            "properties": [
+              {
+                "name": "[Spell], [Projectile], [Physical], [Chaos], [Repeat|Repeatable]",
+                "values": [],
+                "displayMode": 0
+              },
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "18",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 5
+              },
+              {
+                "name": "Cost",
+                "values": [
+                  [
+                    "0 Mana",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "Cast Time",
+                "values": [
+                  [
+                    "1.00s",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "[Critical|Critical Hit] Chance",
+                "values": [
+                  [
+                    "9.00%",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              }
+            ],
+            "requirements": [
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "78",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 62
+              },
+              {
+                "name": "[Intelligence|Int]",
+                "values": [
+                  [
+                    "137",
+                    0
+                  ]
+                ],
+                "displayMode": 1,
+                "type": 65
+              }
+            ],
+            "secDescrText": "Simultaneously fires a [Physical] [Projectile] and a [Chaos] [Projectile] at the target. These projectiles [Chain] through any number of [Curse|Cursed] targets.",
+            "gemTabs": [
+              {
+                "name": "Physical",
+                "pages": [
+                  {
+                    "stats": [
+                      "Deals 215 to 322 [Physical|Physical] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Physical"
+                  },
+                  {
+                    "properties": [],
+                    "stats": [
+                      "Deals 188 to 349 [Chaos|Chaos] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Chaos"
+                  }
+                ]
+              }
+            ],
+            "gemSkill": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "descrText": "Skills can be managed in the Skills Panel.",
+            "frameType": 4,
+            "frameTypeId": "Gem",
+            "socketedItems": []
+          }
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              [
+                "explicit.stat_2653175601",
+                [
+                  0
+                ]
+              ],
+              [
+                "explicit.stat_1548338404",
+                [
+                  1
+                ]
+              ],
+              [
+                "explicit.stat_586295982",
+                [
+                  2
+                ]
+              ],
+              [
+                "explicit.stat_2891184298",
+                [
+                  3
+                ]
+              ],
+              [
+                "explicit.stat_2939415499",
+                [
+                  4
+                ]
+              ],
+              [
+                "explicit.stat_1793470535",
+                [
+                  5
+                ]
+              ]
+            ],
+            "skill": [
+              [
+                "skill.coiling_bolts",
+                null
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "real_lc_06_l18_chaos",
+      "listing": {
+        "method": "psapi",
+        "indexed": "2026-12-26T03:21:50Z",
+        "stash": {
+          "name": "Trade",
+          "x": 2,
+          "y": 0
+        },
+        "price": {
+          "type": "~b/o",
+          "amount": 1,
+          "currency": "chaos"
+        },
+        "fee": 21311,
+        "account": {
+          "name": "anon_seller_06"
+        }
+      },
+      "item": {
+        "realm": "poe2",
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9PbmVIYW5kV2VhcG9ucy9XYW5kcy9VbmlxdWVzL0NvaWxPZlVuZG9pbmciLCJ3IjoxLCJoIjozLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/4e9942d0bc/CoilOfUndoing.png",
+        "league": "Conquerors of Wraeclast",
+        "id": "item_real_lc_06",
+        "sockets": [],
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "ilvl": 84,
+        "identified": true,
+        "note": "~price 1 chaos",
+        "properties": [
+          {
+            "name": "[Wand]",
+            "values": [],
+            "displayMode": 0,
+            "type": 109
+          }
+        ],
+        "requirements": [
+          {
+            "name": "Level",
+            "values": [
+              [
+                "65",
+                0
+              ]
+            ],
+            "displayMode": 0,
+            "type": 62
+          },
+          {
+            "name": "[Intelligence|Int]",
+            "values": [
+              [
+                "114",
+                0
+              ]
+            ],
+            "displayMode": 1,
+            "type": 65
+          }
+        ],
+        "grantedSkills": [
+          {
+            "name": "Grants Skill",
+            "values": [
+              [
+                "Level 18 Coiling Bolts",
+                25
+              ]
+            ],
+            "displayMode": 0,
+            "icon": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "domain": "skill",
+            "hash": "stat.skill.coiling_bolts"
+          }
+        ],
+        "explicitMods": [
+          {
+            "description": "Spell Hits [Gain] 26% of Damage as Extra [Chaos] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2653175601",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "Spell Hits [Gain] 26% of Damage as Extra [Physical] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1548338404",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "50% more [Spell] Damage",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_586295982",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "43",
+                    "max": "53"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "9% increased Cast Speed",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2891184298",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "7",
+                    "max": "13"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[BuffMagnitude|Magnitudes] of [Curse|Curses] you inflict are zero",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2939415499",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "-100",
+                    "max": "-100"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[Curse|Curses] you inflict ignore [Curse] limit",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1793470535",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "1",
+                    "max": "1"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "flavourText": [
+          "In that moment, Viridi's bones became \r",
+          "branches, weaving over the Darkness. \r",
+          "She coiled around the nothing, \r",
+          "trapping it within her everything."
+        ],
+        "frameType": 3,
+        "frameTypeId": "Unique",
+        "socketedItems": [
+          {
+            "realm": "poe2",
+            "verified": true,
+            "w": 1,
+            "h": 1,
+            "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9OZXcvQmxhbmtHZW0iLCJ3IjoxLCJoIjoxLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/250ec3ed08/BlankGem.png",
+            "support": false,
+            "league": "Conquerors of Wraeclast",
+            "gemSockets": [
+              "W",
+              "W",
+              "W",
+              "W"
+            ],
+            "sockets": [
+              {
+                "group": 0,
+                "type": "gem"
+              },
+              {
+                "group": 1,
+                "type": "gem"
+              },
+              {
+                "group": 2,
+                "type": "gem"
+              },
+              {
+                "group": 3,
+                "type": "gem"
+              }
+            ],
+            "name": "",
+            "typeLine": "Coiling Bolts",
+            "baseType": "Coiling Bolts",
+            "ilvl": 0,
+            "identified": true,
+            "properties": [
+              {
+                "name": "[Spell], [Projectile], [Physical], [Chaos], [Repeat|Repeatable]",
+                "values": [],
+                "displayMode": 0
+              },
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "18",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 5
+              },
+              {
+                "name": "Cost",
+                "values": [
+                  [
+                    "0 Mana",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "Cast Time",
+                "values": [
+                  [
+                    "1.00s",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "[Critical|Critical Hit] Chance",
+                "values": [
+                  [
+                    "9.00%",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              }
+            ],
+            "requirements": [
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "78",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 62
+              },
+              {
+                "name": "[Intelligence|Int]",
+                "values": [
+                  [
+                    "137",
+                    0
+                  ]
+                ],
+                "displayMode": 1,
+                "type": 65
+              }
+            ],
+            "secDescrText": "Simultaneously fires a [Physical] [Projectile] and a [Chaos] [Projectile] at the target. These projectiles [Chain] through any number of [Curse|Cursed] targets.",
+            "gemTabs": [
+              {
+                "name": "Physical",
+                "pages": [
+                  {
+                    "stats": [
+                      "Deals 215 to 322 [Physical|Physical] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Physical"
+                  },
+                  {
+                    "properties": [],
+                    "stats": [
+                      "Deals 188 to 349 [Chaos|Chaos] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Chaos"
+                  }
+                ]
+              }
+            ],
+            "gemSkill": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "descrText": "Skills can be managed in the Skills Panel.",
+            "frameType": 4,
+            "frameTypeId": "Gem",
+            "socketedItems": []
+          }
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              [
+                "explicit.stat_2653175601",
+                [
+                  0
+                ]
+              ],
+              [
+                "explicit.stat_1548338404",
+                [
+                  1
+                ]
+              ],
+              [
+                "explicit.stat_586295982",
+                [
+                  2
+                ]
+              ],
+              [
+                "explicit.stat_2891184298",
+                [
+                  3
+                ]
+              ],
+              [
+                "explicit.stat_2939415499",
+                [
+                  4
+                ]
+              ],
+              [
+                "explicit.stat_1793470535",
+                [
+                  5
+                ]
+              ]
+            ],
+            "skill": [
+              [
+                "skill.coiling_bolts",
+                null
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "real_lc_07_unidentified",
+      "listing": {
+        "method": "psapi",
+        "indexed": "2026-12-26T03:34:00Z",
+        "stash": {
+          "name": "Trade",
+          "x": 10,
+          "y": 8
+        },
+        "price": {
+          "type": "~b/o",
+          "amount": 8,
+          "currency": "exalted"
+        },
+        "fee": 21311,
+        "account": {
+          "name": "anon_seller_07"
+        }
+      },
+      "item": {
+        "realm": "poe2",
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9PbmVIYW5kV2VhcG9ucy9XYW5kcy9VbmlxdWVzL0NvaWxPZlVuZG9pbmciLCJ3IjoxLCJoIjozLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/4e9942d0bc/CoilOfUndoing.png",
+        "league": "Conquerors of Wraeclast",
+        "id": "item_real_lc_07",
+        "sockets": [],
+        "name": "",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "ilvl": 84,
+        "identified": false,
+        "note": "~price 8 exalted",
+        "properties": [
+          {
+            "name": "[Wand]",
+            "values": [],
+            "displayMode": 0,
+            "type": 109
+          }
+        ],
+        "requirements": [
+          {
+            "name": "[Intelligence|Intelligence]",
+            "values": [
+              [
+                "114",
+                0
+              ]
+            ],
+            "displayMode": 1,
+            "type": 65
+          }
+        ],
+        "grantedSkills": [
+          {
+            "name": "Grants Skill",
+            "values": [
+              [
+                "Level 19 Coiling Bolts",
+                25
+              ]
+            ],
+            "displayMode": 0,
+            "icon": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "domain": "skill",
+            "hash": "stat.skill.coiling_bolts"
+          }
+        ],
+        "frameType": 3,
+        "frameTypeId": "Unique",
+        "socketedItems": [
+          {
+            "realm": "poe2",
+            "verified": true,
+            "w": 1,
+            "h": 1,
+            "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9OZXcvQmxhbmtHZW0iLCJ3IjoxLCJoIjoxLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/250ec3ed08/BlankGem.png",
+            "support": false,
+            "league": "Conquerors of Wraeclast",
+            "gemSockets": [
+              "W",
+              "W",
+              "W",
+              "W"
+            ],
+            "sockets": [
+              {
+                "group": 0,
+                "type": "gem"
+              },
+              {
+                "group": 1,
+                "type": "gem"
+              },
+              {
+                "group": 2,
+                "type": "gem"
+              },
+              {
+                "group": 3,
+                "type": "gem"
+              }
+            ],
+            "name": "",
+            "typeLine": "Coiling Bolts",
+            "baseType": "Coiling Bolts",
+            "ilvl": 0,
+            "identified": true,
+            "properties": [
+              {
+                "name": "[Spell], [Projectile], [Physical], [Chaos], [Repeat|Repeatable]",
+                "values": [],
+                "displayMode": 0
+              },
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "19",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 5
+              },
+              {
+                "name": "Cost",
+                "values": [
+                  [
+                    "0 Mana",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "Cast Time",
+                "values": [
+                  [
+                    "1.00s",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "[Critical|Critical Hit] Chance",
+                "values": [
+                  [
+                    "9.00%",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              }
+            ],
+            "requirements": [
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "84",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 62
+              },
+              {
+                "name": "[Intelligence|Int]",
+                "values": [
+                  [
+                    "147",
+                    0
+                  ]
+                ],
+                "displayMode": 1,
+                "type": 65
+              }
+            ],
+            "secDescrText": "Simultaneously fires a [Physical] [Projectile] and a [Chaos] [Projectile] at the target. These projectiles [Chain] through any number of [Curse|Cursed] targets.",
+            "gemTabs": [
+              {
+                "name": "Physical",
+                "pages": [
+                  {
+                    "stats": [
+                      "Deals 245 to 367 [Physical|Physical] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Physical"
+                  },
+                  {
+                    "properties": [],
+                    "stats": [
+                      "Deals 214 to 398 [Chaos|Chaos] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Chaos"
+                  }
+                ]
+              }
+            ],
+            "gemSkill": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "descrText": "Skills can be managed in the Skills Panel.",
+            "frameType": 4,
+            "frameTypeId": "Gem",
+            "socketedItems": []
+          }
+        ],
+        "extended": {
+          "hashes": {
+            "skill": [
+              [
+                "skill.coiling_bolts",
+                null
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "real_lc_08_sock1_plain",
+      "listing": {
+        "method": "psapi",
+        "indexed": "2026-12-24T16:11:08Z",
+        "stash": {
+          "name": "Trade",
+          "x": 2,
+          "y": 9
+        },
+        "price": {
+          "type": "~b/o",
+          "amount": 1,
+          "currency": "chaos"
+        },
+        "fee": 21311,
+        "account": {
+          "name": "anon_seller_08"
+        }
+      },
+      "item": {
+        "realm": "poe2",
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9PbmVIYW5kV2VhcG9ucy9XYW5kcy9VbmlxdWVzL0NvaWxPZlVuZG9pbmciLCJ3IjoxLCJoIjozLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/4e9942d0bc/CoilOfUndoing.png",
+        "league": "Conquerors of Wraeclast",
+        "id": "item_real_lc_08",
+        "sockets": [
+          {
+            "group": 0,
+            "type": "rune"
+          }
+        ],
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "ilvl": 84,
+        "identified": true,
+        "note": "~price 1 chaos",
+        "properties": [
+          {
+            "name": "[Wand]",
+            "values": [],
+            "displayMode": 0,
+            "type": 109
+          }
+        ],
+        "requirements": [
+          {
+            "name": "Level",
+            "values": [
+              [
+                "65",
+                0
+              ]
+            ],
+            "displayMode": 0,
+            "type": 62
+          },
+          {
+            "name": "[Intelligence|Int]",
+            "values": [
+              [
+                "114",
+                0
+              ]
+            ],
+            "displayMode": 1,
+            "type": 65
+          }
+        ],
+        "grantedSkills": [
+          {
+            "name": "Grants Skill",
+            "values": [
+              [
+                "Level 19 Coiling Bolts",
+                25
+              ]
+            ],
+            "displayMode": 0,
+            "icon": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "domain": "skill",
+            "hash": "stat.skill.coiling_bolts"
+          }
+        ],
+        "explicitMods": [
+          {
+            "description": "Spell Hits [Gain] 27% of Damage as Extra [Chaos] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2653175601",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "Spell Hits [Gain] 26% of Damage as Extra [Physical] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1548338404",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "48% more [Spell] Damage",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_586295982",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "43",
+                    "max": "53"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "13% increased Cast Speed",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2891184298",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "7",
+                    "max": "13"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[BuffMagnitude|Magnitudes] of [Curse|Curses] you inflict are zero",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2939415499",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "-100",
+                    "max": "-100"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[Curse|Curses] you inflict ignore [Curse] limit",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1793470535",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "1",
+                    "max": "1"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "flavourText": [
+          "In that moment, Viridi's bones became \r",
+          "branches, weaving over the Darkness. \r",
+          "She coiled around the nothing, \r",
+          "trapping it within her everything."
+        ],
+        "frameType": 3,
+        "frameTypeId": "Unique",
+        "socketedItems": [
+          {
+            "realm": "poe2",
+            "verified": true,
+            "w": 1,
+            "h": 1,
+            "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9OZXcvQmxhbmtHZW0iLCJ3IjoxLCJoIjoxLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/250ec3ed08/BlankGem.png",
+            "support": false,
+            "league": "Conquerors of Wraeclast",
+            "gemSockets": [
+              "W",
+              "W",
+              "W",
+              "W"
+            ],
+            "sockets": [
+              {
+                "group": 0,
+                "type": "gem"
+              },
+              {
+                "group": 1,
+                "type": "gem"
+              },
+              {
+                "group": 2,
+                "type": "gem"
+              },
+              {
+                "group": 3,
+                "type": "gem"
+              }
+            ],
+            "name": "",
+            "typeLine": "Coiling Bolts",
+            "baseType": "Coiling Bolts",
+            "ilvl": 0,
+            "identified": true,
+            "properties": [
+              {
+                "name": "[Spell], [Projectile], [Physical], [Chaos], [Repeat|Repeatable]",
+                "values": [],
+                "displayMode": 0
+              },
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "19",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 5
+              },
+              {
+                "name": "Cost",
+                "values": [
+                  [
+                    "0 Mana",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "Cast Time",
+                "values": [
+                  [
+                    "1.00s",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "[Critical|Critical Hit] Chance",
+                "values": [
+                  [
+                    "9.00%",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              }
+            ],
+            "requirements": [
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "84",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 62
+              },
+              {
+                "name": "[Intelligence|Int]",
+                "values": [
+                  [
+                    "147",
+                    0
+                  ]
+                ],
+                "displayMode": 1,
+                "type": 65
+              }
+            ],
+            "secDescrText": "Simultaneously fires a [Physical] [Projectile] and a [Chaos] [Projectile] at the target. These projectiles [Chain] through any number of [Curse|Cursed] targets.",
+            "gemTabs": [
+              {
+                "name": "Physical",
+                "pages": [
+                  {
+                    "stats": [
+                      "Deals 245 to 367 [Physical|Physical] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Physical"
+                  },
+                  {
+                    "properties": [],
+                    "stats": [
+                      "Deals 214 to 398 [Chaos|Chaos] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Chaos"
+                  }
+                ]
+              }
+            ],
+            "gemSkill": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "descrText": "Skills can be managed in the Skills Panel.",
+            "frameType": 4,
+            "frameTypeId": "Gem",
+            "socketedItems": []
+          }
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              [
+                "explicit.stat_2653175601",
+                [
+                  0
+                ]
+              ],
+              [
+                "explicit.stat_1548338404",
+                [
+                  1
+                ]
+              ],
+              [
+                "explicit.stat_586295982",
+                [
+                  2
+                ]
+              ],
+              [
+                "explicit.stat_2891184298",
+                [
+                  3
+                ]
+              ],
+              [
+                "explicit.stat_2939415499",
+                [
+                  4
+                ]
+              ],
+              [
+                "explicit.stat_1793470535",
+                [
+                  5
+                ]
+              ]
+            ],
+            "skill": [
+              [
+                "skill.coiling_bolts",
+                null
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "real_lc_09_sock1_corrupted",
+      "listing": {
+        "method": "psapi",
+        "indexed": "2026-12-20T16:02:47Z",
+        "stash": {
+          "name": "Trade",
+          "x": 11,
+          "y": 0
+        },
+        "price": {
+          "type": "~b/o",
+          "amount": 1,
+          "currency": "chaos"
+        },
+        "fee": 25573,
+        "account": {
+          "name": "anon_seller_09"
+        }
+      },
+      "item": {
+        "realm": "poe2",
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9PbmVIYW5kV2VhcG9ucy9XYW5kcy9VbmlxdWVzL0NvaWxPZlVuZG9pbmciLCJ3IjoxLCJoIjozLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/4e9942d0bc/CoilOfUndoing.png",
+        "league": "Conquerors of Wraeclast",
+        "id": "item_real_lc_09",
+        "sockets": [
+          {
+            "group": 0,
+            "type": "rune"
+          }
+        ],
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "ilvl": 84,
+        "identified": true,
+        "note": "~price 1 chaos",
+        "corrupted": true,
+        "properties": [
+          {
+            "name": "[Wand]",
+            "values": [],
+            "displayMode": 0,
+            "type": 109
+          },
+          {
+            "name": "[Quality]",
+            "values": [
+              [
+                "+20%",
+                1
+              ]
+            ],
+            "displayMode": 0,
+            "type": 6
+          }
+        ],
+        "requirements": [
+          {
+            "name": "Level",
+            "values": [
+              [
+                "65",
+                0
+              ]
+            ],
+            "displayMode": 0,
+            "type": 62
+          },
+          {
+            "name": "[Intelligence|Int]",
+            "values": [
+              [
+                "114",
+                0
+              ]
+            ],
+            "displayMode": 1,
+            "type": 65
+          }
+        ],
+        "grantedSkills": [
+          {
+            "name": "Grants Skill",
+            "values": [
+              [
+                "Level 19 Coiling Bolts",
+                25
+              ]
+            ],
+            "displayMode": 0,
+            "icon": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "domain": "skill",
+            "hash": "stat.skill.coiling_bolts"
+          }
+        ],
+        "explicitMods": [
+          {
+            "description": "Spell Hits [Gain] 30% of Damage as Extra [Chaos] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2653175601",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "Spell Hits [Gain] 25% of Damage as Extra [Physical] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1548338404",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "49% more [Spell] Damage",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_586295982",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "43",
+                    "max": "53"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "8% increased Cast Speed",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2891184298",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "7",
+                    "max": "13"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[BuffMagnitude|Magnitudes] of [Curse|Curses] you inflict are zero",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2939415499",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "-100",
+                    "max": "-100"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[Curse|Curses] you inflict ignore [Curse] limit",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1793470535",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "1",
+                    "max": "1"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "flavourText": [
+          "In that moment, Viridi's bones became \r",
+          "branches, weaving over the Darkness. \r",
+          "She coiled around the nothing, \r",
+          "trapping it within her everything."
+        ],
+        "frameType": 3,
+        "frameTypeId": "Unique",
+        "socketedItems": [
+          {
+            "realm": "poe2",
+            "verified": true,
+            "w": 1,
+            "h": 1,
+            "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9OZXcvQmxhbmtHZW0iLCJ3IjoxLCJoIjoxLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/250ec3ed08/BlankGem.png",
+            "support": false,
+            "league": "Conquerors of Wraeclast",
+            "gemSockets": [
+              "W",
+              "W",
+              "W",
+              "W"
+            ],
+            "sockets": [
+              {
+                "group": 0,
+                "type": "gem"
+              },
+              {
+                "group": 1,
+                "type": "gem"
+              },
+              {
+                "group": 2,
+                "type": "gem"
+              },
+              {
+                "group": 3,
+                "type": "gem"
+              }
+            ],
+            "name": "",
+            "typeLine": "Coiling Bolts",
+            "baseType": "Coiling Bolts",
+            "ilvl": 0,
+            "identified": true,
+            "properties": [
+              {
+                "name": "[Spell], [Projectile], [Physical], [Chaos], [Repeat|Repeatable]",
+                "values": [],
+                "displayMode": 0
+              },
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "19",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 5
+              },
+              {
+                "name": "Cost",
+                "values": [
+                  [
+                    "0 Mana",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "Cast Time",
+                "values": [
+                  [
+                    "1.00s",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "[Critical|Critical Hit] Chance",
+                "values": [
+                  [
+                    "9.00%",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              }
+            ],
+            "requirements": [
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "84",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 62
+              },
+              {
+                "name": "[Intelligence|Int]",
+                "values": [
+                  [
+                    "147",
+                    0
+                  ]
+                ],
+                "displayMode": 1,
+                "type": 65
+              }
+            ],
+            "secDescrText": "Simultaneously fires a [Physical] [Projectile] and a [Chaos] [Projectile] at the target. These projectiles [Chain] through any number of [Curse|Cursed] targets.",
+            "gemTabs": [
+              {
+                "name": "Physical",
+                "pages": [
+                  {
+                    "stats": [
+                      "Deals 245 to 367 [Physical|Physical] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Physical"
+                  },
+                  {
+                    "properties": [],
+                    "stats": [
+                      "Deals 214 to 398 [Chaos|Chaos] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Chaos"
+                  }
+                ]
+              }
+            ],
+            "gemSkill": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "descrText": "Skills can be managed in the Skills Panel.",
+            "frameType": 4,
+            "frameTypeId": "Gem",
+            "socketedItems": []
+          }
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              [
+                "explicit.stat_2653175601",
+                [
+                  0
+                ]
+              ],
+              [
+                "explicit.stat_1548338404",
+                [
+                  1
+                ]
+              ],
+              [
+                "explicit.stat_586295982",
+                [
+                  2
+                ]
+              ],
+              [
+                "explicit.stat_2891184298",
+                [
+                  3
+                ]
+              ],
+              [
+                "explicit.stat_2939415499",
+                [
+                  4
+                ]
+              ],
+              [
+                "explicit.stat_1793470535",
+                [
+                  5
+                ]
+              ]
+            ],
+            "skill": [
+              [
+                "skill.coiling_bolts",
+                null
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "real_lc_10_sock1_rune",
+      "listing": {
+        "method": "psapi",
+        "indexed": "2026-12-25T18:16:40Z",
+        "stash": {
+          "name": "Trade",
+          "x": 10,
+          "y": 0
+        },
+        "price": {
+          "type": "~b/o",
+          "amount": 1,
+          "currency": "chaos"
+        },
+        "fee": 25573,
+        "account": {
+          "name": "anon_seller_10"
+        }
+      },
+      "item": {
+        "realm": "poe2",
+        "verified": true,
+        "w": 1,
+        "h": 3,
+        "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9PbmVIYW5kV2VhcG9ucy9XYW5kcy9VbmlxdWVzL0NvaWxPZlVuZG9pbmciLCJ3IjoxLCJoIjozLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/4e9942d0bc/CoilOfUndoing.png",
+        "league": "Conquerors of Wraeclast",
+        "id": "item_real_lc_10",
+        "sockets": [
+          {
+            "group": 0,
+            "type": "rune"
+          }
+        ],
+        "name": "Liminal Coil",
+        "typeLine": "Twisted Wand",
+        "baseType": "Twisted Wand",
+        "rarity": "Unique",
+        "ilvl": 84,
+        "identified": true,
+        "note": "~price 1 chaos",
+        "properties": [
+          {
+            "name": "[Wand]",
+            "values": [],
+            "displayMode": 0,
+            "type": 109
+          },
+          {
+            "name": "[Quality]",
+            "values": [
+              [
+                "+20%",
+                1
+              ]
+            ],
+            "displayMode": 0,
+            "type": 6
+          }
+        ],
+        "requirements": [
+          {
+            "name": "Level",
+            "values": [
+              [
+                "65",
+                0
+              ]
+            ],
+            "displayMode": 0,
+            "type": 62
+          },
+          {
+            "name": "[Intelligence|Int]",
+            "values": [
+              [
+                "114",
+                0
+              ]
+            ],
+            "displayMode": 1,
+            "type": 65
+          }
+        ],
+        "grantedSkills": [
+          {
+            "name": "Grants Skill",
+            "values": [
+              [
+                "Level 18 Coiling Bolts",
+                25
+              ]
+            ],
+            "displayMode": 0,
+            "icon": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "domain": "skill",
+            "hash": "stat.skill.coiling_bolts"
+          }
+        ],
+        "runeMods": [
+          {
+            "description": "+1 to Level of all [Spell|Spell] Skills",
+            "domain": "rune",
+            "hash": "stat.rune.stat_124131830"
+          },
+          {
+            "description": "[ShamanOnlyMods|Bonded]: [Archon] recovery period expires 30% faster",
+            "domain": "rune",
+            "hash": "stat.rune.stat_975988108"
+          }
+        ],
+        "explicitMods": [
+          {
+            "description": "Spell Hits [Gain] 29% of Damage as Extra [Chaos] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2653175601",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "Spell Hits [Gain] 27% of Damage as Extra [Physical] Damage per [Curse] on target",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1548338404",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "23",
+                    "max": "31"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "48% more [Spell] Damage",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_586295982",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "43",
+                    "max": "53"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "13% increased Cast Speed",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2891184298",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "7",
+                    "max": "13"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[BuffMagnitude|Magnitudes] of [Curse|Curses] you inflict are zero",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_2939415499",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "-100",
+                    "max": "-100"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "description": "[Curse|Curses] you inflict ignore [Curse] limit",
+            "domain": "explicit",
+            "hash": "stat.explicit.stat_1793470535",
+            "mods": [
+              {
+                "magnitudes": [
+                  {
+                    "min": "1",
+                    "max": "1"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "flavourText": [
+          "In that moment, Viridi's bones became \r",
+          "branches, weaving over the Darkness. \r",
+          "She coiled around the nothing, \r",
+          "trapping it within her everything."
+        ],
+        "frameType": 3,
+        "frameTypeId": "Unique",
+        "socketedItems": [
+          {
+            "realm": "poe2",
+            "verified": true,
+            "w": 1,
+            "h": 1,
+            "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUnVuZXMvTmV3UnVuZTEiLCJ3IjoxLCJoIjoxLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/15e4ccce01/NewRune1.png",
+            "stackSize": 1,
+            "maxStackSize": 10,
+            "league": "Conquerors of Wraeclast",
+            "id": "5422c9500e65e611f7cb792e7318818cdae082c75ecb213f8fcf7d7f6f2fd5dc",
+            "name": "",
+            "typeLine": "Hedgewitch Assandra's Rune of Wisdom",
+            "baseType": "Hedgewitch Assandra's Rune of Wisdom",
+            "ilvl": 0,
+            "identified": true,
+            "properties": [
+              {
+                "name": "Stack Size",
+                "values": [
+                  [
+                    "1/10",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 32
+              },
+              {
+                "name": "[Rune|Rune]",
+                "values": [],
+                "displayMode": 0
+              },
+              {
+                "name": "Limited to",
+                "values": [
+                  [
+                    "1",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              }
+            ],
+            "requirements": [
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "50",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 62
+              }
+            ],
+            "explicitMods": [
+              {
+                "description": "Wand or Staff: +1 to Level of all [Spell|Spell] Skills"
+              }
+            ],
+            "bondedMods": [
+              "[ShamanOnlyMods|Bonded]:",
+              "Wand or Staff: [Archon] recovery period expires 30% faster"
+            ],
+            "descrText": "Place into an empty [Augment] Socket in a Wand or a Staff to apply its effect to that item. Once socketed it cannot be retrieved but can be replaced by other [Augment] items.",
+            "frameType": 5,
+            "frameTypeId": "Currency",
+            "socket": 0,
+            "socketedIcon": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1VJSW1hZ2VzL0luR2FtZS9SdW5lU29ja2V0RmlsbGVkU3BlY2lhbCIsInJlYWxtIjoicG9lMiJ9XQ/4576081b73/RuneSocketFilledSpecial.png"
+          },
+          {
+            "realm": "poe2",
+            "verified": true,
+            "w": 1,
+            "h": 1,
+            "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9OZXcvQmxhbmtHZW0iLCJ3IjoxLCJoIjoxLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/250ec3ed08/BlankGem.png",
+            "support": false,
+            "league": "Conquerors of Wraeclast",
+            "gemSockets": [
+              "W",
+              "W",
+              "W",
+              "W"
+            ],
+            "sockets": [
+              {
+                "group": 0,
+                "type": "gem"
+              },
+              {
+                "group": 1,
+                "type": "gem"
+              },
+              {
+                "group": 2,
+                "type": "gem"
+              },
+              {
+                "group": 3,
+                "type": "gem"
+              }
+            ],
+            "name": "",
+            "typeLine": "Coiling Bolts",
+            "baseType": "Coiling Bolts",
+            "ilvl": 0,
+            "identified": true,
+            "properties": [
+              {
+                "name": "[Spell], [Projectile], [Physical], [Chaos], [Repeat|Repeatable]",
+                "values": [],
+                "displayMode": 0
+              },
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "18",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 5
+              },
+              {
+                "name": "Cost",
+                "values": [
+                  [
+                    "0 Mana",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "Cast Time",
+                "values": [
+                  [
+                    "1.00s",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              },
+              {
+                "name": "[Critical|Critical Hit] Chance",
+                "values": [
+                  [
+                    "9.00%",
+                    0
+                  ]
+                ],
+                "displayMode": 0
+              }
+            ],
+            "requirements": [
+              {
+                "name": "Level",
+                "values": [
+                  [
+                    "78",
+                    0
+                  ]
+                ],
+                "displayMode": 0,
+                "type": 62
+              },
+              {
+                "name": "[Intelligence|Int]",
+                "values": [
+                  [
+                    "137",
+                    0
+                  ]
+                ],
+                "displayMode": 1,
+                "type": 65
+              }
+            ],
+            "secDescrText": "Simultaneously fires a [Physical] [Projectile] and a [Chaos] [Projectile] at the target. These projectiles [Chain] through any number of [Curse|Cursed] targets.",
+            "gemTabs": [
+              {
+                "name": "Physical",
+                "pages": [
+                  {
+                    "stats": [
+                      "Deals 215 to 322 [Physical|Physical] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Physical"
+                  },
+                  {
+                    "properties": [],
+                    "stats": [
+                      "Deals 188 to 349 [Chaos|Chaos] Damage",
+                      "Modifiers to number of Projectiles instead apply to\nthe number of targets Projectile [Split|Splits] towards",
+                      "Projectiles [Split] towards 2 targets",
+                      "Can [Chain] from any number of [Curse|Cursed] targets",
+                      "50% increased Chaining range"
+                    ],
+                    "skillName": "Chaos"
+                  }
+                ]
+              }
+            ],
+            "gemSkill": "https://web.poecdn.com/gen/image/WzIxLDE0LHsiayI6IjJEQXJ0L1NraWxsSWNvbnMvQ29pbE9mVW5kb2luZ1NraWxsIiwicmVhbG0iOiJwb2UyIn1d/2104d69d1a/CoilOfUndoingSkill.png",
+            "descrText": "Skills can be managed in the Skills Panel.",
+            "frameType": 4,
+            "frameTypeId": "Gem",
+            "socketedItems": []
+          }
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              [
+                "explicit.stat_2653175601",
+                [
+                  0
+                ]
+              ],
+              [
+                "explicit.stat_1548338404",
+                [
+                  1
+                ]
+              ],
+              [
+                "explicit.stat_586295982",
+                [
+                  2
+                ]
+              ],
+              [
+                "explicit.stat_2891184298",
+                [
+                  3
+                ]
+              ],
+              [
+                "explicit.stat_2939415499",
+                [
+                  4
+                ]
+              ],
+              [
+                "explicit.stat_1793470535",
+                [
+                  5
+                ]
+              ]
+            ],
+            "rune": [
+              [
+                "rune.stat_124131830",
+                null
+              ],
+              [
+                "rune.stat_975988108",
+                null
+              ]
+            ],
+            "skill": [
+              [
+                "skill.coiling_bolts",
+                null
+              ]
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

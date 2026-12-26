@@ -19,6 +19,8 @@ from app.db.database import DEFAULT_DB_PATH, init_db
 from app.db.repository import Repository
 from app.features.extractor import PoE2FeatureExtractor
 from app.fx.service import FXService
+from app.logging_bus import LogBus, PythonLogHandler
+from app.market.service import MarketService
 from app.ml.scorer import FloorScorer
 
 logger = logging.getLogger("floorwatch.main")
@@ -49,14 +51,27 @@ def create_app(
         feat_extractor = extractor if extractor is not None else PoE2FeatureExtractor()
         floor_scorer = scorer if scorer is not None else FloorScorer(models_dir=resolved_models)
         alerts = alert_dispatcher if alert_dispatcher is not None else AlertDispatcher()
+        market = MarketService(repo=repo)
         sse_bus = SSEEventBus()
+        log_bus = LogBus(repo=repo, sse_bus=sse_bus)
+        log_handler = PythonLogHandler(log_bus)
+        watched_loggers = (logging.getLogger("floorwatch"), logging.getLogger("app"))
+        prev_levels: list[tuple[logging.Logger, int]] = []
+        for wl_logger in watched_loggers:
+            wl_logger.addHandler(log_handler)
+            if wl_logger.getEffectiveLevel() > logging.INFO:
+                prev_levels.append((wl_logger, wl_logger.level))
+                wl_logger.setLevel(logging.INFO)
 
         app.state.repo = repo
         app.state.fx = fx
         app.state.extractor = feat_extractor
         app.state.scorer = floor_scorer
         app.state.alerts = alerts
+        app.state.market = market
+        app.state.rune_valuer = market.value_runes
         app.state.sse_bus = sse_bus
+        app.state.log_bus = log_bus
         app.state.active_cache = {}
         app.state.bg_tasks = set()
         app.state.fx_refresh_tasks = {}
@@ -83,6 +98,23 @@ def create_app(
 
             refresh_task = asyncio.create_task(_fx_refresh_loop())
 
+            async def _startup_market_refresh() -> None:
+                try:
+                    target = repo.get_any_fx_league()
+                    if not target:
+                        wls = repo.list_watchlists()
+                        target = wls[0].league if wls else None
+                    if target:
+                        await market.refresh_market_data(target, force=False)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # pragma: no cover - defensive guard
+                    logger.warning("Startup market refresh skipped: %s", exc)
+
+            market_task = asyncio.create_task(_startup_market_refresh())
+            app.state.bg_tasks.add(market_task)
+            market_task.add_done_callback(app.state.bg_tasks.discard)
+
         try:
             yield
         finally:
@@ -104,6 +136,11 @@ def create_app(
 
             if hasattr(alerts, "aclose"):
                 await alerts.aclose()
+
+            for wl_logger in watched_loggers:
+                wl_logger.removeHandler(log_handler)
+            for wl_logger, prev_level in prev_levels:
+                wl_logger.setLevel(prev_level)
 
             repo.close()
 

@@ -151,6 +151,19 @@
     if (hit.fx_status && hit.fx_status !== "ok") {
       lines.push(`FX Status: ${hit.fx_status}`);
     }
+    if (typeof hit.listing_age_hours === "number" && Number.isFinite(hit.listing_age_hours)) {
+      const h = Math.max(0, hit.listing_age_hours);
+      const ageStr = h < 1 ? `${Math.round(h * 60)}m ago` : h < 48 ? `${h.toFixed(1)}h ago` : `${(h / 24).toFixed(1)}d ago`;
+      lines.push(`Listed: ${ageStr}`);
+    }
+    const flags = [];
+    if (hit.identified === false) flags.push("Unidentified");
+    if (hit.corrupted) flags.push("Corrupted");
+    if (hit.granted_skill_level > 0) flags.push(`Skill Lv.${hit.granted_skill_level}`);
+    if (hit.quality > 0) flags.push(`+${hit.quality}% Qual`);
+    if (flags.length > 0) {
+      lines.push(flags.join(" | "));
+    }
     return lines.join("\n");
   }
 

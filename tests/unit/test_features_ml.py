@@ -20,8 +20,10 @@ BACKEND_DIR = ROOT / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.features.corruption import build_broad_seller_url, build_direct_trade_url
 from app.features.extractor import PoE2FeatureExtractor
 from app.features.percentiles import compute_roll_percentiles, compute_weighted_roll_percentile
+from app.features.sockets import extract_socket_info
 from app.ml.pareto import _parse_age_hours, find_pareto_floor, make_bucket_key
 from app.ml.quantile_model import (
     MIN_DUAL_SAMPLES,
@@ -1502,4 +1504,721 @@ def test_v12_scorer_deal_score_gold_eff_and_evict(tmp_path: Path) -> None:
     assert "score_v12" not in scorer._bundles
     # Evicting a missing id is a safe no-op
     scorer.evict("does_not_exist")
+
+
+def test_extractor_real_poe2_dict_mods_and_gems() -> None:
+    entries = _load_fixture("liminal_coil_real_poe2_fetch.json")
+    extractor = PoE2FeatureExtractor()
+    items = {e["id"]: extractor.extract(e, now=NOW) for e in entries}
+
+    # Identified unsocketed wand with innate Coiling Bolts skill gem
+    lc1 = items["real_lc_01_cheapest_l19"]
+    assert lc1.identified is True
+    assert lc1.socket_count == 0
+    assert lc1.socketed_rune_count == 0
+    assert lc1.granted_skill_level == 19
+    assert lc1.has_buyout_fee is True
+    assert lc1.fee_gold is not None and lc1.fee_gold > 0
+    assert lc1.mod_bounds["explicit.stat_2653175601"] == (23.0, 31.0)
+    assert lc1.mod_bounds["explicit.stat_1548338404"] == (23.0, 31.0)
+    assert lc1.mod_bounds["explicit.stat_586295982"] == (43.0, 53.0)
+    assert lc1.mod_bounds["explicit.stat_2891184298"] == (7.0, 13.0)
+    # "stat." prefix normalized and PoE2 link brackets stripped
+    assert not any(h.startswith("stat.") for h in lc1.explicit_stat_hashes)
+    assert "explicit.stat_2653175601" in lc1.explicit_stat_hashes
+    assert "[" not in lc1.mod_labels["explicit.stat_2653175601"]
+    assert "]" not in lc1.mod_labels["explicit.stat_2653175601"]
+    assert "[" not in lc1.mod_labels["explicit.stat_2939415499"]
+    assert "Magnitudes of Curses" in lc1.mod_labels["explicit.stat_2939415499"]
+
+    roll_top_pct, mod_summary = compute_roll_percentiles(lc1, [])
+    assert roll_top_pct is not None and 0.0 < roll_top_pct <= 100.0
+    assert len(mod_summary) == 4
+
+    # Unidentified wand
+    lc_unid = items["real_lc_07_unidentified"]
+    assert lc_unid.identified is False
+    assert lc_unid.explicit_stat_hashes == []
+    assert lc_unid.socketed_rune_count == 0
+
+    # Rune wand: runeMods normalized and counted
+    lc_rune = items["real_lc_10_sock1_rune"]
+    assert lc_rune.socket_count == 1
+    assert lc_rune.socketed_rune_count >= 1
+    assert "rune.stat_124131830" in lc_rune.rune_mod_hashes
+    assert not any(h.startswith("stat.") for h in lc_rune.rune_mod_hashes)
+
+
+def test_deal_score_zero_for_overpriced_and_unidentified_isolation(tmp_path: Path) -> None:
+    dataset = _build_liminal_coil_dataset(60, seed=77)
+    # Add 5 unidentified blank items priced very cheaply
+    for i in range(5):
+        unid = ExtractedItem(
+            listing_id=f"unid_{i}",
+            item_name="Twisted Wand",
+            base_type="Twisted Wand",
+            rarity="unique",
+            indexed_at=_iso_hours_ago(1.0 + i, NOW),
+            age_hours=1.0 + i,
+            price_amount=1.0,
+            price_currency="exalted",
+            has_buyout_fee=True,
+            identified=False,
+            socket_count=0,
+            ilvl=84,
+            granted_skill_level=20,
+        )
+        dataset.append(_make_listing_row(unid, price_exalt=1.0))
+
+    scorer = FloorScorer(models_dir=tmp_path)
+    cfg = WatchlistConfig()
+    diag = scorer.train("iso_test", dataset, cfg, instant_buyout_only=True)
+    # All 5 unidentified rows must be excluded from ML training
+    assert diag.sample_count <= 60
+
+    # Overpriced identified item -> deal_score must be strictly 0.0
+    overpriced = ExtractedItem(
+        listing_id="overpriced_cand",
+        item_name="Liminal Coil",
+        base_type="Twisted Wand",
+        rarity="unique",
+        indexed_at=_iso_hours_ago(0.2, NOW),
+        age_hours=0.2,
+        has_buyout_fee=True,
+        socket_count=0,
+        quality=20,
+        ilvl=82,
+        granted_skill_level=20,
+        mod_values={
+            "explicit.stat_chaos_per_curse": 25.0,
+            "explicit.stat_phys_per_curse": 25.0,
+            "explicit.stat_cast_speed": 18.0,
+            "explicit.stat_more_spell_dmg": 23.0,
+        },
+        mod_bounds={
+            "explicit.stat_chaos_per_curse": (23.0, 31.0),
+            "explicit.stat_phys_per_curse": (23.0, 31.0),
+            "explicit.stat_cast_speed": (15.0, 25.0),
+            "explicit.stat_more_spell_dmg": (20.0, 30.0),
+        },
+        explicit_stat_hashes=[
+            "explicit.stat_chaos_per_curse",
+            "explicit.stat_phys_per_curse",
+            "explicit.stat_cast_speed",
+            "explicit.stat_more_spell_dmg",
+        ],
+    )
+    hit_over = scorer.score("iso_test", overpriced, 50000.0, "142 divine", "ok", cfg, dataset)
+    assert hit_over.discount_pct is not None and hit_over.discount_pct < 0.0
+    assert hit_over.deal_score == 0.0
+    assert hit_over.tier == 0
+    # Unidentified cheap items must NOT pollute the identified Pareto floor
+    assert hit_over.pareto_floor_exalt is None or hit_over.pareto_floor_exalt > 10.0
+
+    # Scoring an unidentified candidate skips the identified ML model
+    unid_cand = ExtractedItem(
+        listing_id="unid_cand",
+        item_name="Twisted Wand",
+        base_type="Twisted Wand",
+        rarity="unique",
+        indexed_at=_iso_hours_ago(0.2, NOW),
+        age_hours=0.2,
+        has_buyout_fee=True,
+        identified=False,
+        socket_count=0,
+        ilvl=84,
+        granted_skill_level=20,
+    )
+    hit_unid = scorer.score("iso_test", unid_cand, 2.0, "2 exalted", "ok", cfg, dataset)
+    assert hit_unid.mode == "pareto_only"
+    assert hit_unid.model_floor_exalt is None
+    assert hit_unid.model_median_exalt is None
+    assert hit_unid.roll_top_pct is None
+    assert hit_unid.mod_summary == []
+    assert hit_unid.pareto_floor_exalt == 1.0
+
+
+def test_long_gzip_search_id_hashed_artifact_path(tmp_path: Path) -> None:
+    long_id = (
+        "H4sIAAAAAAAAAzXMMQqAMBAF0avIrz2Bra2lYCEpVl1hISbBrIiE3N0EsX0DkxCV9IroEnxQ8Q4dIq_XSYtl5BaODi42yCGObNN7sWihT6g63hKVt2YitxWtr7Ka098_3sUqnzWYbPILw6MiIHMAAAA"
+    )
+    assert len(long_id) > 140
+    dataset = _build_liminal_coil_dataset(35, seed=88)
+    scorer = FloorScorer(models_dir=tmp_path)
+    cfg = WatchlistConfig()
+    diag = scorer.train(long_id, dataset, cfg, instant_buyout_only=True)
+    assert diag.artifact_path is not None
+    art_name = Path(diag.artifact_path).name
+    assert art_name.startswith("wl_") and art_name.endswith(".pkl")
+    assert len(art_name) < 40
+    assert Path(diag.artifact_path).is_file()
+
+    # Fresh FloorScorer must reload the hashed artifact cleanly
+    reloaded = FloorScorer(models_dir=tmp_path)
+    bundle = reloaded._get_bundle(long_id)
+    assert bundle is not None and bundle["search_id"] == long_id
+
+
+def test_quality_bracket_parsing_and_vaal_oob_percentiles() -> None:
+    extractor = PoE2FeatureExtractor()
+    entry = {
+        "id": "corr_eb_sample",
+        "listing": {
+            "method": "psapi",
+            "indexed": "2026-12-25T00:23:09Z",
+            "price": {"type": "~b/o", "amount": 1, "currency": "chaos"},
+            "fee": 25573,
+        },
+        "item": {
+            "name": "Liminal Coil",
+            "baseType": "Twisted Wand",
+            "rarity": "Unique",
+            "ilvl": 84,
+            "identified": True,
+            "corrupted": True,
+            "sockets": [{"group": 0, "type": "rune"}],
+            "properties": [
+                {"name": "[Wand]", "values": [], "displayMode": 0},
+                {"name": "[Quality]", "values": [["+20%", 1]], "displayMode": 0},
+            ],
+            "grantedSkills": [
+                {"name": "Grants Skill", "values": [["Level 19 Coiling Bolts", 25]]}
+            ],
+            "explicitMods": [
+                {"description": "Spell Hits [Gain] 29% of Damage as Extra [Chaos] Damage per [Curse] on target", "domain": "explicit", "hash": "stat.explicit.stat_2653175601", "mods": [{"magnitudes": [{"min": "23", "max": "31"}]}]},
+                {"description": "Spell Hits [Gain] 35% of Damage as Extra [Physical] Damage per [Curse] on target", "domain": "explicit", "hash": "stat.explicit.stat_1548338404", "mods": [{"magnitudes": [{"min": "23", "max": "31"}]}]},
+                {"description": "42% more [Spell] Damage", "domain": "explicit", "hash": "stat.explicit.stat_586295982", "mods": [{"magnitudes": [{"min": "43", "max": "53"}]}]},
+                {"description": "9% increased Cast Speed", "domain": "explicit", "hash": "stat.explicit.stat_2891184298", "mods": [{"magnitudes": [{"min": "7", "max": "13"}]}]},
+            ],
+            "extended": {
+                "hashes": {
+                    "explicit": [
+                        ["explicit.stat_2653175601", [0]],
+                        ["explicit.stat_1548338404", [1]],
+                        ["explicit.stat_586295982", [2]],
+                        ["explicit.stat_2891184298", [3]],
+                    ]
+                }
+            },
+        },
+    }
+    ext = extractor.extract(entry, now=NOW)
+    assert ext.quality == 20
+
+    roll_pct, summaries = compute_roll_percentiles(ext, [])
+    assert roll_pct is not None and 0.0 < roll_pct < 100.0
+    by_hash = {s.stat_hash: s for s in summaries}
+    # Base range stays preserved in summary while Vaal-expanded bounds prevent 0.0%
+    assert by_hash["explicit.stat_1548338404"].range == [23.0, 31.0]
+    assert by_hash["explicit.stat_1548338404"].top_pct is not None
+    assert 0.0 < by_hash["explicit.stat_1548338404"].top_pct < 100.0
+    assert by_hash["explicit.stat_586295982"].top_pct is not None
+    assert by_hash["explicit.stat_586295982"].top_pct < 100.0
+
+    # Over-rolled 35 strictly outranks base max 31 on corrupted comparison
+    base_max = ext.model_copy(
+        update={
+            "mod_values": {
+                **ext.mod_values,
+                "explicit.stat_1548338404": 31.0,
+            }
+        }
+    )
+    _, max_summaries = compute_roll_percentiles(base_max, [])
+    max_by_hash = {s.stat_hash: s for s in max_summaries}
+    assert by_hash["explicit.stat_1548338404"].top_pct < max_by_hash["explicit.stat_1548338404"].top_pct
+
+
+def test_corrupted_pareto_mirage_and_snr_guard(tmp_path: Path) -> None:
+    rng = random.Random(101)
+    dataset: list[dict[str, Any]] = []
+
+    def mk_corr(
+        lid: str,
+        price: float,
+        chaos: float,
+        phys: float,
+        spell: float,
+        cs: float,
+        age: float = 12.0,
+    ) -> dict[str, Any]:
+        it = ExtractedItem(
+            listing_id=lid,
+            item_name="Liminal Coil",
+            base_type="Twisted Wand",
+            rarity="unique",
+            indexed_at=_iso_hours_ago(age, NOW),
+            age_hours=age,
+            price_amount=price,
+            price_currency="exalted",
+            has_buyout_fee=True,
+            corrupted=True,
+            socket_count=1,
+            quality=20,
+            ilvl=84,
+            granted_skill_level=19,
+            account_name=f"seller_{lid}",
+            mod_values={
+                "explicit.stat_2653175601": chaos,
+                "explicit.stat_1548338404": phys,
+                "explicit.stat_586295982": spell,
+                "explicit.stat_2891184298": cs,
+            },
+            mod_bounds={
+                "explicit.stat_2653175601": (23.0, 31.0),
+                "explicit.stat_1548338404": (23.0, 31.0),
+                "explicit.stat_586295982": (43.0, 53.0),
+                "explicit.stat_2891184298": (7.0, 13.0),
+            },
+            explicit_stat_hashes=[
+                "explicit.stat_2653175601",
+                "explicit.stat_1548338404",
+                "explicit.stat_586295982",
+                "explicit.stat_2891184298",
+            ],
+        )
+        return _make_listing_row(it, price_exalt=price)
+
+    # Very noisy corrupted bucket with mixed/over items spanning 14 ex -> 36060 ex
+    for i in range(18):
+        p = rng.choice([14.5, 28.9, 202.4, 360.6, 1442.4, 3606.0])
+        dataset.append(mk_corr(f"mix_{i}", p, rng.randint(23, 30), rng.randint(29, 36), rng.randint(40, 48), rng.randint(8, 12), age=rng.uniform(2, 48)))
+    for i in range(12):
+        p = rng.choice([360.6, 721.2, 1442.4, 5769.6])
+        dataset.append(mk_corr(f"ovr_{i}", p, rng.randint(28, 34), rng.randint(29, 35), rng.randint(50, 60), rng.randint(9, 13), age=rng.uniform(2, 48)))
+    # Lone extreme 100-divine listing strictly dominating candidate
+    dataset.append(mk_corr("lone_100div", 36060.0, 36.0, 35.0, 55.0, 10.0, age=12.0))
+
+    cand = ExtractedItem(
+        listing_id="eb_cand",
+        item_name="Liminal Coil",
+        base_type="Twisted Wand",
+        rarity="unique",
+        indexed_at=_iso_hours_ago(1.0, NOW),
+        age_hours=1.0,
+        price_amount=1.0,
+        price_currency="chaos",
+        has_buyout_fee=True,
+        corrupted=True,
+        socket_count=1,
+        quality=20,
+        ilvl=84,
+        granted_skill_level=19,
+        mod_values={
+            "explicit.stat_2653175601": 29.0,
+            "explicit.stat_1548338404": 35.0,
+            "explicit.stat_586295982": 42.0,
+            "explicit.stat_2891184298": 9.0,
+        },
+        mod_bounds={
+            "explicit.stat_2653175601": (23.0, 31.0),
+            "explicit.stat_1548338404": (23.0, 31.0),
+            "explicit.stat_586295982": (43.0, 53.0),
+            "explicit.stat_2891184298": (7.0, 13.0),
+        },
+        explicit_stat_hashes=[
+            "explicit.stat_2653175601",
+            "explicit.stat_1548338404",
+            "explicit.stat_586295982",
+            "explicit.stat_2891184298",
+        ],
+    )
+
+    scorer = FloorScorer(models_dir=tmp_path)
+    cfg = WatchlistConfig()
+    diag = scorer.train("corr_mirage", dataset, cfg, instant_buyout_only=True)
+    # Corrupted regime buckets and roll-count features must be tracked
+    extras = diag.feature_schema.get("extra_feature_keys", [])
+    assert "corrupted_over_rolls" in extras
+    assert "corrupted_under_rolls" in extras
+
+    # Soft fallback must prevent the lone 36,060 ex listing from setting the Pareto floor
+    pareto = find_pareto_floor(cand, dataset, now=NOW)
+    assert pareto["pareto_floor_exalt"] is not None
+    assert pareto["pareto_floor_exalt"] < 36060.0
+    assert pareto["pareto_soft"] is True
+
+    hit = scorer.score("corr_mirage", cand, 14.46, "1 chaos", "ok", cfg, dataset)
+    assert hit.pareto_floor_exalt is not None and hit.pareto_floor_exalt < 36060.0
+    assert hit.tier <= 1  # Zero bogus Tier 2/3 Jackpot!
+
+    # Without Pareto anchor, high bucket_sigma (>= 1.5) + low snr_sigma (< 1.0) suppresses to Tier 0
+    hit_unanchored = scorer.score("corr_mirage", cand, 14.46, "1 chaos", "ok", cfg, [])
+    if (
+        hit_unanchored.bucket_sigma is not None
+        and hit_unanchored.bucket_sigma >= 1.5
+        and hit_unanchored.snr_sigma is not None
+        and hit_unanchored.snr_sigma < 1.0
+    ):
+        assert hit_unanchored.tier == 0
+
+
+def test_enchant_summary_rune_labels_unid_cap_and_stale_dampening(tmp_path: Path) -> None:
+    extractor = PoE2FeatureExtractor()
+    entry = {
+        "id": "enc_rune_01",
+        "listing": {
+            "method": "psapi",
+            "indexed": _iso_hours_ago(2.0),
+            "price": {"type": "~b/o", "amount": 100, "currency": "exalted"},
+            "fee": 12000,
+        },
+        "item": {
+            "name": "Liminal Coil",
+            "baseType": "Twisted Wand",
+            "rarity": "Unique",
+            "ilvl": 84,
+            "identified": True,
+            "corrupted": True,
+            "sockets": [{"group": 0, "type": "rune"}],
+            "properties": [{"name": "[Quality]", "values": [["+20%", 1]]}],
+            "grantedSkills": [{"name": "Grants Skill", "values": [["Level 19 Coiling Bolts", 25]]}],
+            "explicitMods": [
+                {"description": "Spell Hits [Gain] 31% of Damage as Extra [Chaos] Damage per [Curse] on target", "domain": "explicit", "hash": "stat.explicit.stat_2653175601", "mods": [{"magnitudes": [{"min": "23", "max": "31"}]}]},
+            ],
+            "enchantMods": [
+                {"description": "24% increased [Freeze|Freeze] Buildup", "domain": "enchant", "hash": "stat.enchant.stat_473429811", "mods": [{"magnitudes": [{"min": "20", "max": "30"}]}]},
+            ],
+            "runeMods": [
+                {"description": "50% increased [Spell] Damage", "domain": "rune", "hash": "stat.rune.stat_2974417149"},
+                {"description": "[ShamanOnlyMods|Bonded]: 15% increased [Immobilised|Immobilisation] Buildup", "domain": "rune", "hash": "stat.rune.stat_1112792773"},
+            ],
+            "extended": {
+                "hashes": {
+                    "explicit": [["explicit.stat_2653175601", [0]]],
+                    "enchant": [["enchant.stat_473429811", [0]]],
+                    "rune": [["rune.stat_2974417149", None], ["rune.stat_1112792773", None]],
+                }
+            },
+        },
+    }
+    ext = extractor.extract(entry)
+    assert ext.rune_mod_labels == [
+        "50% increased Spell Damage",
+        "Bonded: 15% increased Immobilisation Buildup",
+    ]
+    roll_pct, summaries = compute_roll_percentiles(ext, [])
+    # Explicit mod alone gives 1/9 = 11.11% (enchant does NOT alter roll_top_pct)
+    assert roll_pct == pytest.approx(100.0 / 9.0, rel=1e-3)
+    enc_items = [s for s in summaries if s.label.startswith("[Enchant]")]
+    assert len(enc_items) == 1
+    assert enc_items[0].value == 24.0
+    assert enc_items[0].range == [20.0, 30.0]
+
+    # Unidentified safety cap: tier == 0 and deal_score is None even against huge Pareto floor
+    scorer = FloorScorer(models_dir=tmp_path)
+    cfg = WatchlistConfig()
+    unid_pool = [
+        _make_listing_row(
+            ExtractedItem(
+                listing_id=f"u_{i}",
+                item_name="Twisted Wand",
+                base_type="Twisted Wand",
+                rarity="unique",
+                indexed_at=_iso_hours_ago(1.0),
+                age_hours=1.0,
+                has_buyout_fee=True,
+                identified=False,
+                granted_skill_level=19,
+            ),
+            price_exalt=360.0,
+        )
+        for i in range(4)
+    ]
+    unid_cand = ExtractedItem(
+        listing_id="u_cand",
+        item_name="Twisted Wand",
+        base_type="Twisted Wand",
+        rarity="unique",
+        indexed_at=_iso_hours_ago(0.5),
+        age_hours=0.5,
+        has_buyout_fee=True,
+        identified=False,
+        granted_skill_level=19,
+    )
+    hit_unid = scorer.score("unid_cap", unid_cand, 8.0, "8 exalted", "ok", cfg, unid_pool)
+    assert hit_unid.tier == 0
+    assert hit_unid.deal_score is None
+    assert hit_unid.identified is False
+    assert hit_unid.listing_age_hours is not None and hit_unid.listing_age_hours < 2.0
+
+    # Stale-listing deal_score dampening (>24h old < fresh deal_score)
+    comp_pool = [
+        _make_listing_row(
+            ExtractedItem(
+                listing_id=f"c_{i}",
+                item_name="Liminal Coil",
+                base_type="Twisted Wand",
+                rarity="unique",
+                indexed_at=_iso_hours_ago(5.0),
+                age_hours=5.0,
+                has_buyout_fee=True,
+                granted_skill_level=19,
+                mod_values={"explicit.stat_2653175601": 31.0},
+                mod_bounds={"explicit.stat_2653175601": (23.0, 31.0)},
+                explicit_stat_hashes=["explicit.stat_2653175601"],
+            ),
+            price_exalt=200.0,
+        )
+        for i in range(4)
+    ]
+    fresh_cand = ext.model_copy(update={"listing_id": "fresh", "corrupted": False, "socket_count": 0, "enchant_hashes": [], "indexed_at": _iso_hours_ago(1.0), "age_hours": 1.0})
+    stale_cand = fresh_cand.model_copy(update={"listing_id": "stale", "indexed_at": _iso_hours_ago(96.0), "age_hours": 96.0})
+    hit_fresh = scorer.score("damp_test", fresh_cand, 100.0, "100 exalted", "ok", cfg, comp_pool)
+    hit_stale = scorer.score("damp_test", stale_cand, 100.0, "100 exalted", "ok", cfg, comp_pool)
+    assert hit_fresh.deal_score is not None and hit_stale.deal_score is not None
+    assert hit_stale.deal_score < hit_fresh.deal_score
+
+
+def test_build_direct_trade_url_both_domains() -> None:
+    import base64
+    import gzip
+    from urllib.parse import unquote
+
+    # pathofexile.com -> /trade2/search/poe2/
+    u1 = build_direct_trade_url(
+        "https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast/abc123",
+        "Conquerors of Wraeclast",
+        "Liminal Coil",
+        "Twisted Wand",
+        identified=True,
+        account_name="ExampleTrader",
+    )
+    assert u1 is not None
+    assert u1.startswith("https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast/H4sI")
+    b64_1 = u1.rsplit("/", 1)[1]
+    q1 = json.loads(gzip.decompress(base64.urlsafe_b64decode(b64_1)).decode("utf-8"))
+    assert q1["status"] == {"option": "securable"}
+    assert q1["name"] == "Liminal Coil"
+    assert q1["type"] == "Twisted Wand"
+    assert q1["filters"]["trade_filters"]["filters"]["account"]["input"] == "ExampleTrader"
+
+    # pathofexile2.com -> /trade/search/poe2/, unidentified omits name
+    u2 = build_direct_trade_url(
+        "https://pathofexile2.com/trade/search/poe2/Conquerors%20of%20Wraeclast/H4sIAAA",
+        None,
+        "Unidentified Twisted Wand",
+        "Twisted Wand",
+        identified=False,
+        account_name="  AnonSeller  ",
+    )
+    assert u2 is not None
+    assert u2.startswith("https://pathofexile2.com/trade/search/poe2/Conquerors%20of%20Wraeclast/H4sI")
+    b64_2 = u2.rsplit("/", 1)[1]
+    q2 = json.loads(gzip.decompress(base64.urlsafe_b64decode(b64_2)).decode("utf-8"))
+    assert "name" not in q2
+    assert q2["type"] == "Twisted Wand"
+    assert q2["filters"]["trade_filters"]["filters"]["account"]["input"] == "AnonSeller"
+
+    # Foreign host falls back to www.pathofexile.com; empty league or item returns None
+    u3 = build_direct_trade_url("https://evil.example.com/foo", "Standard", "Alpha's Howl", "Plumed Cap")
+    assert u3 is not None and u3.startswith("https://www.pathofexile.com/trade2/search/poe2/Standard/")
+    assert unquote(u3).count("/Standard/") == 1
+    assert build_direct_trade_url(None, "", "Alpha's Howl", "Plumed Cap") is None
+    assert build_direct_trade_url("https://pathofexile2.com/trade/search/poe2/Standard/abc", "Standard", "", "") is None
+
+
+def test_build_direct_trade_url_exact_filters_and_broad_seller_url() -> None:
+    import base64
+    import gzip
+
+    def _decode(url: str) -> dict[str, Any]:
+        b64 = url.rsplit("/", 1)[1]
+        return json.loads(gzip.decompress(base64.urlsafe_b64decode(b64)).decode("utf-8"))
+
+    mod_values = {
+        "stat.explicit.stat_2653175601": 29.0,
+        "explicit.stat_1548338404": 12.5,
+        "explicit.stat_bad_nan": float("nan"),
+        "explicit.stat_bad_inf": float("inf"),
+        "enchant.stat_999999": 25.0,
+        "explicit.stat_3": 3.0,
+        "explicit.stat_4": 4.0,
+        "explicit.stat_5": 5.0,
+        "explicit.stat_6": 6.0,
+        "explicit.stat_7": 7.0,
+    }
+    ordered_hashes = [
+        "stat.explicit.stat_2653175601",
+        "explicit.stat_1548338404",
+        "explicit.stat_bad_nan",
+        "explicit.stat_bad_inf",
+        "enchant.stat_999999",
+        "explicit.stat_3",
+        "explicit.stat_4",
+        "explicit.stat_5",
+        "explicit.stat_6",
+        "explicit.stat_7",
+    ]
+
+    exact_url = build_direct_trade_url(
+        "https://pathofexile2.com/trade/search/poe2/Conquerors%20of%20Wraeclast/abc",
+        "Conquerors of Wraeclast",
+        "Liminal Coil",
+        "Twisted Wand",
+        identified=True,
+        account_name="ExileSeller#1234",
+        price_amount=4.0,
+        price_currency="Divine",
+        fee_gold=25573,
+        ilvl=84,
+        quality=20,
+        corrupted=True,
+        socket_count=1,
+        mod_values=mod_values,
+        explicit_stat_hashes=ordered_hashes,
+    )
+    assert exact_url is not None
+    q = _decode(exact_url)
+    assert q["status"] == {"option": "securable"}
+    assert q["name"] == "Liminal Coil"
+    assert q["type"] == "Twisted Wand"
+
+    # Stats: max 6 explicit.stat_* filters, stripped leading "stat.", integer exact vs float +/- 0.5
+    assert len(q["stats"]) == 1 and q["stats"][0]["type"] == "and"
+    sf = q["stats"][0]["filters"]
+    assert len(sf) == 6
+    assert [f["id"] for f in sf] == [
+        "explicit.stat_2653175601",
+        "explicit.stat_1548338404",
+        "explicit.stat_3",
+        "explicit.stat_4",
+        "explicit.stat_5",
+        "explicit.stat_6",
+    ]
+    assert sf[0] == {"id": "explicit.stat_2653175601", "value": {"min": 29, "max": 29}, "disabled": False}
+    assert isinstance(sf[0]["value"]["min"], int)
+    assert sf[1] == {"id": "explicit.stat_1548338404", "value": {"min": 12.0, "max": 13.0}, "disabled": False}
+
+    # Narrowing filters
+    f = q["filters"]
+    assert f["trade_filters"]["filters"]["account"] == {"input": "ExileSeller#1234"}
+    assert f["trade_filters"]["filters"]["price"] == {"option": "divine", "min": 4, "max": 4}
+    assert isinstance(f["trade_filters"]["filters"]["price"]["min"], int)
+    assert f["trade_filters"]["filters"]["fee"] == {"min": 25573, "max": 25573}
+    assert f["type_filters"]["filters"]["ilvl"] == {"min": 84, "max": 84}
+    assert f["type_filters"]["filters"]["quality"] == {"min": 20, "max": 20}
+    assert f["misc_filters"]["filters"]["corrupted"] == {"option": "true"}
+    assert f["misc_filters"]["filters"]["identified"] == {"option": "true"}
+    assert f["equipment_filters"]["filters"]["total_augment_sockets"] == {"min": 1, "max": 1}
+
+    # Invalid currency slug skipped, socket_count=0 kept when account/fee present, unidentified omits stats
+    unid_url = build_direct_trade_url(
+        "https://www.pathofexile.com/trade2/search/poe2/Standard/abc",
+        "Standard",
+        "Unidentified Twisted Wand",
+        "Twisted Wand",
+        identified=False,
+        account_name="Buyer#9999",
+        price_amount=1.5,
+        price_currency="bad currency!",
+        socket_count=0,
+        corrupted=False,
+        mod_values={"explicit.stat_1": 10.0},
+    )
+    assert unid_url is not None
+    qu = _decode(unid_url)
+    assert qu["stats"] == [{"type": "and", "filters": []}]
+    assert "name" not in qu
+    assert "price" not in qu["filters"]["trade_filters"]["filters"]
+    assert qu["filters"]["misc_filters"]["filters"]["corrupted"] == {"option": "false"}
+    assert qu["filters"]["misc_filters"]["filters"]["identified"] == {"option": "false"}
+    assert qu["filters"]["equipment_filters"]["filters"]["total_augment_sockets"] == {"min": 0, "max": 0}
+
+    # Broad seller URL keeps only status, name, type, empty stats, and account.input
+    broad_url = build_broad_seller_url(
+        "https://pathofexile2.com/trade/search/poe2/Conquerors%20of%20Wraeclast/abc",
+        "Conquerors of Wraeclast",
+        "Liminal Coil",
+        "Twisted Wand",
+        identified=True,
+        account_name="ExileSeller#1234",
+    )
+    assert broad_url is not None
+    qb = _decode(broad_url)
+    assert qb == {
+        "status": {"option": "securable"},
+        "name": "Liminal Coil",
+        "type": "Twisted Wand",
+        "stats": [{"type": "and", "filters": []}],
+        "filters": {"trade_filters": {"filters": {"account": {"input": "ExileSeller#1234"}}}},
+    }
+
+
+def test_sockets_classifies_innate_gem_and_rune() -> None:
+    item = {
+        "sockets": [{"group": 0, "type": "rune"}, {"group": 1, "type": "rune"}],
+        "grantedSkills": [
+            {
+                "name": "Grants Skill",
+                "values": [["Level 19 Coiling Bolts", 25]],
+                "domain": "skill",
+                "hash": "stat.skill.coiling_bolts",
+            }
+        ],
+        "socketedItems": [
+            {
+                "frameType": 5,
+                "frameTypeId": "Currency",
+                "name": "",
+                "typeLine": "Perfect Iron Rune",
+                "baseType": "Perfect Iron Rune",
+                "properties": [{"name": "[Rune|Rune]", "values": []}],
+                "socket": 0,
+            },
+            {
+                "frameType": 4,
+                "frameTypeId": "Gem",
+                "support": False,
+                "gemSockets": ["W", "W", "W", "W"],
+                "sockets": [{"group": 0, "type": "gem"}],
+                "name": "",
+                "typeLine": "Coiling Bolts",
+                "baseType": "Coiling Bolts",
+                "properties": [{"name": "Level", "values": [["19", 0]]}],
+            },
+            {
+                "frameType": 4,
+                "frameTypeId": "Gem",
+                "support": False,
+                "gemSockets": ["B", "B"],
+                "name": "",
+                "typeLine": "Spark",
+                "baseType": "Spark",
+                "properties": [{"name": "Level", "values": [["20", 0]]}],
+            },
+        ],
+        "runeMods": [
+            {"description": "20% increased [Physical] Damage", "hash": "stat.rune.stat_1509134228"}
+        ],
+    }
+    info = extract_socket_info(item, {"skill": [["skill.coiling_bolts", None]]})
+    assert info["socket_count"] == 2
+    assert info["socketed_rune_count"] == 1
+    assert info["filled_socket_count"] == 1
+    assert info["empty_socket_count"] == 1
+    assert info["socketed_rune_names"] == ["Perfect Iron Rune"]
+    assert info["rune_mod_hashes"] == ["rune.stat_1509134228"]
+    assert info["rune_mod_labels"] == ["20% increased Physical Damage"]
+    assert len(info["socketed_gem_details"]) == 2
+    by_name = {g["name"]: g for g in info["socketed_gem_details"]}
+    assert by_name["Coiling Bolts"]["is_innate"] is True
+    assert by_name["Coiling Bolts"]["kind"] == "innate_skill"
+    assert by_name["Coiling Bolts"]["level"] == 19
+    assert by_name["Spark"]["is_innate"] is False
+    assert by_name["Spark"]["kind"] == "socketed_gem"
+    assert by_name["Spark"]["level"] == 20
+
+    # Real fixture verification: real_lc_10_sock1_rune has innate Coiling Bolts + filled rune socket
+    entries = _load_fixture("liminal_coil_real_poe2_fetch.json")
+    real_rune = next(e["item"] for e in entries if e["id"] == "real_lc_10_sock1_rune")
+    r_info = extract_socket_info(real_rune, real_rune.get("extended", {}).get("hashes"))
+    assert r_info["socket_count"] == 1
+    assert r_info["filled_socket_count"] == 1
+    assert r_info["empty_socket_count"] == 0
+    assert r_info["socketed_rune_names"] == ["Hedgewitch Assandra's Rune of Wisdom"]
+    assert len(r_info["socketed_gem_details"]) == 1
+    assert r_info["socketed_gem_details"][0]["name"] == "Coiling Bolts"
+    assert r_info["socketed_gem_details"][0]["is_innate"] is True
+    assert r_info["socketed_gem_details"][0]["kind"] == "innate_skill"
 

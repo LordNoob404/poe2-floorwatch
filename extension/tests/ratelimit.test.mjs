@@ -14,6 +14,11 @@ const {
 
 const {
   activeBootstrapUrls,
+  normalizeOrigin,
+  normalizeApiPrefix,
+  mergeStratifiedEntries,
+  mergeStratifiedSlices,
+  groupEntriesByQuery,
   startBootstrap,
 } = require("../bootstrapper.js");
 
@@ -342,10 +347,11 @@ test("background URL patterns handle apex, www, locale subdomains, and /live dis
   const path = require("node:path");
   const { fileURLToPath } = require("node:url");
   const testDir = path.dirname(fileURLToPath(import.meta.url));
-  const bgSource = fs.readFileSync(path.join(testDir, "..", "background.js"), "utf8");
-  const tabMatch = bgSource.match(/const SEARCH_TAB_RE = (\/.*\/i);/);
-  const apiMatch = bgSource.match(/const SEARCH_API_RE = (\/.*\/i);/);
-  assert.ok(tabMatch && apiMatch, "background.js regexes not found");
+  const extDir = path.join(testDir, "..");
+  const domainsSource = fs.readFileSync(path.join(extDir, "lib", "domains.js"), "utf8");
+  const tabMatch = domainsSource.match(/const SEARCH_TAB_RE = (\/.*\/i);/);
+  const apiMatch = domainsSource.match(/const SEARCH_API_RE = (\/.*\/i);/);
+  assert.ok(tabMatch && apiMatch, "lib/domains.js regexes not found");
 
   const searchTabRe = eval(tabMatch[1]);
   const searchApiRe = eval(apiMatch[1]);
@@ -355,6 +361,8 @@ test("background URL patterns handle apex, www, locale subdomains, and /live dis
     ["https://pathofexile.com/trade2/search/poe2/Standard/AbC123", "Standard", "AbC123"],
     ["https://br.pathofexile.com/trade2/search/poe2/Standard/XyZ987", "Standard", "XyZ987"],
     ["https://www.pathofexile.com/trade2/search/poe2/Standard/AbC123/live", "Standard", "AbC123"],
+    ["https://pathofexile2.com/trade/search/poe2/Conquerors%20of%20Wraeclast/H4sIAAA", "Conquerors%20of%20Wraeclast", "H4sIAAA"],
+    ["https://www.pathofexile2.com/trade/search/poe2/Standard/AbC123/live", "Standard", "AbC123"],
   ];
   for (const [url, expLeague, expId] of cases) {
     const m = url.match(searchTabRe);
@@ -363,12 +371,184 @@ test("background URL patterns handle apex, www, locale subdomains, and /live dis
     assert.equal(m[2], expId);
   }
 
-  for (const apiUrl of [
-    "https://www.pathofexile.com/api/trade2/search/poe2/Conquerors%20of%20Wraeclast",
-    "https://pathofexile.com/api/trade2/search/poe2/Standard/AbC123",
-    "https://br.pathofexile.com/api/trade2/search/poe2/Standard",
+  for (const [apiUrl, expPrefix] of [
+    ["https://www.pathofexile.com/api/trade2/search/poe2/Conquerors%20of%20Wraeclast", "/api/trade2"],
+    ["https://pathofexile.com/api/trade2/search/poe2/Standard/AbC123", "/api/trade2"],
+    ["https://br.pathofexile.com/api/trade2/search/poe2/Standard", "/api/trade2"],
+    ["https://pathofexile2.com/api/trade2/search/poe2/Standard", "/api/trade2"],
+    ["https://pathofexile2.com/api/trade/search/poe2/Standard", "/api/trade"],
   ]) {
-    assert.ok(apiUrl.match(searchApiRe), `Expected SEARCH_API_RE to match ${apiUrl}`);
+    const am = apiUrl.match(searchApiRe);
+    assert.ok(am, `Expected SEARCH_API_RE to match ${apiUrl}`);
+    assert.equal(am[1], expPrefix);
   }
-  assert.ok(!bgSource.includes("directLive: true"), "directLive must never be hardcoded to true");
+
+  function collectJsFiles(dir) {
+    const files = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== "tests") {
+          files.push(...collectJsFiles(fullPath));
+        }
+      } else if (entry.name.endsWith(".js")) {
+        files.push(fullPath);
+      }
+    }
+    return files;
+  }
+
+  const jsFiles = collectJsFiles(extDir);
+  assert.ok(jsFiles.length > 0, "Expected JS files under extension/");
+  for (const file of jsFiles) {
+    const src = fs.readFileSync(file, "utf8");
+    assert.ok(!src.includes("directLive: true"), `directLive must never be hardcoded to true in ${file}`);
+  }
+});
+
+test("normalizeOrigin and normalizeApiPrefix accept all PoE/PoE2 domains and reject foreign origins", () => {
+  assert.equal(normalizeOrigin("https://pathofexile2.com"), "https://pathofexile2.com");
+  assert.equal(normalizeOrigin("https://www.pathofexile2.com/"), "https://www.pathofexile2.com");
+  assert.equal(normalizeOrigin("https://pathofexile.com"), "https://pathofexile.com");
+  assert.equal(normalizeOrigin("https://www.pathofexile.com"), "https://www.pathofexile.com");
+  assert.equal(normalizeOrigin("https://br.pathofexile.com"), "https://br.pathofexile.com");
+  assert.equal(normalizeOrigin("https://ru.pathofexile2.com"), "https://ru.pathofexile2.com");
+  assert.equal(normalizeOrigin("https://evil.example.com"), "https://www.pathofexile.com");
+  assert.equal(normalizeApiPrefix("/api/trade"), "/api/trade");
+  assert.equal(normalizeApiPrefix("/api/trade2/"), "/api/trade2");
+  assert.equal(normalizeApiPrefix("/evil"), "/api/trade2");
+});
+
+test("startBootstrap preserves pathofexile2.com origin and falls back /api/trade2 -> /api/trade on 404", async () => {
+  const seenUrls = [];
+  activeBootstrapUrls.clear();
+  const pacer = new RateLimitPacer({ now: () => 1000, sleep: async () => {} });
+
+  const result = await startBootstrap({
+    searchId: "s_poe2",
+    label: "Threaded Light",
+    league: "Conquerors of Wraeclast",
+    origin: "https://pathofexile2.com",
+    resultIds: ["id1"],
+    pacer,
+    fetchFn: async (url) => {
+      seenUrls.push(url);
+      if (url === "https://pathofexile2.com/api/trade2/fetch/id1?query=s_poe2") {
+        return { ok: false, status: 404, headers: {} };
+      }
+      if (url === "https://pathofexile2.com/api/trade/fetch/id1?query=s_poe2") {
+        return { ok: true, status: 200, headers: {}, json: async () => ({ result: [{ id: "id1" }] }) };
+      }
+      if (url.includes("/api/watchlists/bootstrap")) {
+        return {
+          ok: true,
+          status: 200,
+          headers: {},
+          json: async () => ({ search_id: "s_poe2", ingested: 1, quarantined: 0, model_mode: "pareto_only", cv_mdape: null }),
+        };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+  });
+
+  assert.equal(result.status, "completed");
+  assert.equal(seenUrls[0], "https://pathofexile2.com/api/trade2/fetch/id1?query=s_poe2");
+  assert.equal(seenUrls[1], "https://pathofexile2.com/api/trade/fetch/id1?query=s_poe2");
+});
+
+test("mergeStratifiedSlices allocates quotas across slices and deduplicates overlaps", () => {
+  const merged = mergeStratifiedSlices(
+    [
+      { ids: ["p1", "p2", "p3", "p4", "p5", "p6"], share: 0.35 },
+      { ids: ["p2", "n1", "n2", "n3", "n4", "n5"], share: 0.35 },
+      { ids: ["c1", "c2", "p1", "c3", "c4"], share: 0.3 },
+    ],
+    10
+  );
+  assert.equal(merged.length, 10);
+  assert.equal(new Set(merged).size, 10);
+  // Contains representation from price_asc, newest, and corrupted slices
+  assert.ok(merged.includes("p1") && merged.includes("p2"));
+  assert.ok(merged.includes("n1") && merged.includes("n2"));
+  assert.ok(merged.includes("c1") && merged.includes("c2"));
+});
+
+test("mergeStratifiedEntries preserves per-slice queryId and startBootstrap groups chunks + sends result_total", async () => {
+  const entries = mergeStratifiedEntries(
+    [
+      { queryId: "q_price", ids: ["p1", "p2"], share: 0.5 },
+      { queryId: "q_newest", ids: ["p2", "n1", "n2"], share: 0.5 },
+    ],
+    4
+  );
+  assert.deepEqual(entries, [
+    { id: "p1", queryId: "q_price" },
+    { id: "p2", queryId: "q_price" },
+    { id: "n1", queryId: "q_newest" },
+    { id: "n2", queryId: "q_newest" },
+  ]);
+  assert.deepEqual(groupEntriesByQuery(entries, 10), [
+    { queryId: "q_price", ids: ["p1", "p2"] },
+    { queryId: "q_newest", ids: ["n1", "n2"] },
+  ]);
+
+  const seenFetchUrls = [];
+  let uploadedPayload = null;
+  activeBootstrapUrls.clear();
+  const pacer = new RateLimitPacer({ now: () => 1000, sleep: async () => {} });
+
+  const result = await startBootstrap({
+    searchId: "q_price",
+    label: "Stratified Test",
+    league: "Conquerors of Wraeclast",
+    origin: "https://www.pathofexile2.com",
+    apiPrefix: "/api/trade2",
+    fetchEntries: entries,
+    allResultIdsOverride: ["p1", "p2"],
+    resultTotal: 420,
+    maxItems: 10,
+    pacer,
+    fetchFn: async (url, init) => {
+      if (url.includes("/fetch/")) {
+        seenFetchUrls.push(url);
+        const idsPart = url.split("/fetch/")[1].split("?")[0].split(",");
+        // Also return a duplicate p1 on the second chunk to confirm dedup in collectedItems
+        const returned = url.includes("q_newest")
+          ? [{ id: "p1" }, ...idsPart.map((id) => ({ id }))]
+          : idsPart.map((id) => ({ id }));
+        return {
+          ok: true,
+          status: 200,
+          headers: {},
+          json: async () => ({ result: returned }),
+        };
+      }
+      if (url.includes("/api/watchlists/bootstrap")) {
+        uploadedPayload = JSON.parse(init.body);
+        return {
+          ok: true,
+          status: 200,
+          headers: {},
+          json: async () => ({
+            search_id: "q_price",
+            ingested: uploadedPayload.items.length,
+            quarantined: 0,
+            model_mode: "pareto_only",
+            cv_mdape: null,
+          }),
+        };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+  });
+
+  assert.equal(result.status, "completed");
+  assert.deepEqual(seenFetchUrls, [
+    "https://www.pathofexile2.com/api/trade2/fetch/p1,p2?query=q_price",
+    "https://www.pathofexile2.com/api/trade2/fetch/n1,n2?query=q_newest",
+  ]);
+  assert.ok(uploadedPayload);
+  assert.deepEqual(uploadedPayload.items.map((item) => item.id), ["p1", "p2", "n1", "n2"]);
+  assert.deepEqual(uploadedPayload.all_result_ids, ["p1", "p2"]);
+  assert.equal(uploadedPayload.result_total, 420);
 });

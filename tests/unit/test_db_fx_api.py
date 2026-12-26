@@ -88,6 +88,7 @@ class FakeProvider:
 class MockExtractor:
     def extract(self, entry: dict[str, Any], now: datetime | None = None) -> ExtractedItem:
         price = entry.get("listing", {}).get("price") or {}
+        acct = (entry.get("listing", {}).get("account") or {}).get("name")
         return ExtractedItem(
             listing_id=entry["id"],
             item_name=entry.get("item", {}).get("name", "Test Item"),
@@ -100,6 +101,7 @@ class MockExtractor:
             has_buyout_fee=bool(entry.get("listing", {}).get("fee")),
             ilvl=80,
             mod_values={"life": float(entry.get("item", {}).get("life", 50))},
+            account_name=acct,
         )
 
 
@@ -1498,3 +1500,491 @@ def test_v12_drift_detection_buckets_warnings_and_scored_hit_fields(tmp_path: Pa
     assert wls["w2"].drift is not None
     assert wls["w2"].drift.drifted is True
     assert wls["w2"].drift.below_p20_rate == pytest.approx(0.0)
+
+
+def test_retrain_reextracts_stored_raw_json(tmp_path: Path) -> None:
+    app, repo, scorer, alerts, sse_bus = _build_test_app(tmp_path)
+
+    class ReextractExtractor:
+        def extract(self, entry: dict[str, Any], now: Any = None) -> ExtractedItem:
+            item = entry["item"]
+            return ExtractedItem(
+                listing_id=entry["id"],
+                item_name=item.get("name", "Wand"),
+                base_type=item.get("baseType", "Wand"),
+                rarity="unique",
+                indexed_at="2026-12-26T00:00:00Z",
+                age_hours=1.0,
+                price_amount=10.0,
+                price_currency="exalted",
+                has_buyout_fee=True,
+                explicit_stat_hashes=["explicit.stat_reextracted"],
+                mod_values={"explicit.stat_reextracted": 42.0},
+            )
+
+    repo.upsert_watchlist("rx1", "Reextract Test", LEAGUE, "https://example.com/rx1")
+    repo.upsert_listing(
+        "rx1",
+        {
+            "listing_id": "item1",
+            "indexed_at": "2026-12-26T00:00:00Z",
+            "price_amount": 10.0,
+            "price_currency": "exalted",
+            "price_exalt": 10.0,
+            "fx_status": "ok",
+            "has_buyout_fee": False,
+            "source": "bootstrap",
+            "features": {"explicit_stat_hashes": [], "mod_values": {}},
+            "raw": {"id": "item1", "item": {"name": "Liminal Coil", "baseType": "Twisted Wand"}, "listing": {"fee": 100}},
+        },
+    )
+
+    app.state.extractor = ReextractExtractor()
+    with TestClient(app) as client:
+        resp = client.post("/api/watchlists/rx1/retrain")
+        assert resp.status_code == 200
+        assert resp.json()["sample_count"] == 1
+
+    assert len(scorer.last_train_listings) == 1
+    assert scorer.last_train_listings[0]["features"]["explicit_stat_hashes"] == ["explicit.stat_reextracted"]
+    assert scorer.last_train_listings[0]["features"]["mod_values"] == {"explicit.stat_reextracted": 42.0}
+    repo.close()
+
+
+def test_passive_ingest_and_refresh_ids_endpoints(tmp_path: Path) -> None:
+    app, repo, scorer, alerts, sse_bus = _build_test_app(tmp_path)
+
+    with TestClient(app) as client:
+        # 20 unique items harvested silently -> auto-trains dual pool model
+        items = [
+            {
+                "id": f"pv_{i}",
+                "listing": {
+                    "indexed": "2026-12-26T00:00:00Z",
+                    "price": {"amount": 20 + i, "currency": "exalted"},
+                    "fee": 5000,
+                },
+                "item": {
+                    "name": "Alpha's Howl",
+                    "baseType": "Plumed Cap",
+                    "rarity": "unique",
+                    "identified": True,
+                },
+            }
+            for i in range(20)
+        ]
+        r_p = client.post(
+            "/api/listings/passive-ingest",
+            json={
+                "search_id": "passive_ah",
+                "league": LEAGUE,
+                "search_url": "https://pathofexile2.com/trade/search/poe2/passive_ah",
+                "items": items,
+            },
+        )
+        assert r_p.status_code == 200
+        body = r_p.json()
+        assert body["harvested"] == 20
+        assert body["item_name"] == "Alpha's Howl"
+        assert body["item_group"] == "unique:alpha's howl"
+        assert body["pool_listing_count"] == 20
+        assert body["auto_trained"] is True
+        assert body["model_mode"] == "dual"
+        assert len(alerts.dispatched_hits) == 0  # passive ingest NEVER alerts
+
+        # Lightweight ID-only refresh marks absent listings gone / likely sold
+        present = [f"pv_{i}" for i in range(15)]
+        r_ref = client.post(
+            "/api/watchlists/passive_ah/refresh-ids",
+            json={"all_result_ids": present},
+        )
+        assert r_ref.status_code == 200
+        rb = r_ref.json()
+        assert rb["marked_gone"] == 5
+        assert rb["estimated_sold"] == 5
+    repo.close()
+
+
+def test_v104_truncated_sold_tracking_dedup_and_direct_links(tmp_path: Path) -> None:
+    app, repo, scorer, alerts, sse_bus = _build_test_app(tmp_path)
+    now = datetime.now(timezone.utc)
+    recent_idx = (now - timedelta(hours=2)).isoformat()
+    old_idx = (now - timedelta(hours=96)).isoformat()
+
+    with TestClient(app) as client:
+        # Bootstrap with duplicate IDs, non-positive price, and an empty-id entry
+        def mk_item(lid: str, amt: float, cur: str = "exalted", indexed: str = recent_idx, acct: str = "SellerOne"):
+            e = _make_entry(lid, amt, cur)
+            e["listing"]["indexed"] = indexed
+            e["listing"]["account"] = {"name": acct}
+            e["item"]["name"] = "Liminal Coil"
+            e["item"]["baseType"] = "Twisted Wand"
+            e["item"]["rarity"] = "Unique"
+            e["item"]["identified"] = True
+            return e
+
+        r_boot = client.post(
+            "/api/watchlists/bootstrap",
+            json={
+                "search_id": "s_trunc",
+                "label": "Liminal Coil A",
+                "league": LEAGUE,
+                "search_url": f"https://pathofexile2.com/trade/search/poe2/{LEAGUE}/abc",
+                "items": [
+                    mk_item("cheap_gone_fresh", 100, indexed=recent_idx),
+                    mk_item("cheap_gone_old_idx", 120, indexed=old_idx),
+                    mk_item("win_1", 200, indexed=recent_idx),
+                    mk_item("win_2", 300, indexed=recent_idx),
+                    mk_item("exp_keep", 5000, indexed=recent_idx),
+                    mk_item("win_1", 200, indexed=recent_idx),  # duplicate inside batch
+                    mk_item("", 50),  # empty id skipped
+                    mk_item("bad_zero", 0),  # zero price -> missing_price
+                ],
+                "all_result_ids": ["win_1", "win_2"],
+                "result_total": 500,
+            },
+        )
+        assert r_boot.status_code == 200
+        assert r_boot.json()["ingested"] == 6  # empty id + duplicate skipped
+
+        # Add a missing row priced inside window and confirm truncated ceiling skips exp_keep + boundary win_2
+        repo.upsert_listing(
+            "s_trunc",
+            {
+                "listing_id": "boundary_keep",
+                "league": LEAGUE,
+                "item_name": "Liminal Coil",
+                "item_group": "unique:liminal coil",
+                "indexed_at": recent_idx,
+                "first_seen_at": recent_idx,
+                "last_seen_at": recent_idx,
+                "price_amount": 300,
+                "price_currency": "exalted",
+                "price_exalt": 300.0,
+                "fx_status": "ok",
+                "has_buyout_fee": True,
+            },
+        )
+        # Empty present_ids with result_total > 0 must NOT wipe anything
+        r_empty = client.post(
+            "/api/watchlists/s_trunc/refresh-ids",
+            json={"all_result_ids": [], "result_total": 500},
+        )
+        assert r_empty.status_code == 200
+        assert r_empty.json()["marked_gone"] == 0
+
+        # Refresh with truncated 2-ID window (max price 300 ex) out of 500 total
+        # Also test window_ids isolation via bootstrap: expensive newest item stays in present_ids but NOT window_ids
+        r_boot2 = client.post(
+            "/api/watchlists/bootstrap",
+            json={
+                "search_id": "s_trunc",
+                "label": "Liminal Coil A",
+                "league": LEAGUE,
+                "search_url": f"https://pathofexile2.com/trade/search/poe2/{LEAGUE}/abc",
+                "items": [
+                    mk_item("newest_huge", 150000, indexed=recent_idx),
+                ],
+                "all_result_ids": ["win_1", "win_2"],
+                "result_total": 500,
+            },
+        )
+        assert r_boot2.status_code == 200
+
+        with repo._lock, repo._tx() as conn:
+            rows = {
+                r["listing_id"]: (r["gone_at"], r["estimated_sold"], r["fx_status"])
+                for r in conn.execute(
+                    "SELECT listing_id, gone_at, estimated_sold, fx_status FROM listings WHERE search_id = 's_trunc'"
+                ).fetchall()
+            }
+        # bad_zero cleared to missing_price
+        assert rows["bad_zero"][2] == "missing_price"
+        assert rows["bad_zero"][0] is None  # NULL price preserved under truncated window
+        # Above / at truncation ceiling preserved active
+        assert rows["exp_keep"][0] is None
+        assert rows["boundary_keep"][0] is None
+        assert rows["newest_huge"][0] is None
+        assert rows["win_1"][0] is None
+        assert rows["win_2"][0] is None
+        # Below ceiling missing: fresh indexed -> estimated_sold=1; old indexed (>48h) -> estimated_sold=0
+        assert rows["cheap_gone_fresh"][0] is not None and rows["cheap_gone_fresh"][1] == 1
+        assert rows["cheap_gone_old_idx"][0] is not None and rows["cheap_gone_old_idx"][1] == 0
+
+        # Cross-search live_events dedup & direct_trade_url population + legacy backfill
+        client.post(
+            "/api/watchlists/bootstrap",
+            json={
+                "search_id": "s_sib",
+                "label": "Liminal Coil B",
+                "league": LEAGUE,
+                "search_url": f"https://www.pathofexile.com/trade2/search/poe2/{LEAGUE}/xyz",
+                "items": [mk_item("shared_l1", 150, acct="SharedSeller")],
+            },
+        )
+        h1 = client.post(
+            "/api/watchlists/s_trunc/live-hit",
+            json={
+                "league": LEAGUE,
+                "search_url": f"https://pathofexile2.com/trade/search/poe2/{LEAGUE}/abc",
+                "source": "live",
+                "items": [mk_item("shared_l1", 150, acct="SharedSeller")],
+            },
+        ).json()["results"][0]
+        assert h1["account_name"] == "SharedSeller"
+        assert h1["direct_trade_url"].startswith("https://pathofexile2.com/trade/search/poe2/")
+
+        h2 = client.post(
+            "/api/watchlists/s_sib/live-hit",
+            json={
+                "league": LEAGUE,
+                "search_url": f"https://www.pathofexile.com/trade2/search/poe2/{LEAGUE}/xyz",
+                "source": "live",
+                "items": [mk_item("shared_l1", 150, acct="SharedSeller")],
+            },
+        ).json()["results"][0]
+        assert h2["direct_trade_url"].startswith("https://www.pathofexile.com/trade2/search/poe2/")
+
+        # Cross-search view ("All items" / item_name) collapses duplicates
+        all_evs = client.get("/api/events?limit=20").json()
+        shared_matches = [e for e in all_evs if e["listing_id"] == "shared_l1"]
+        assert len(shared_matches) == 1
+        by_name = client.get("/api/events?item_name=Liminal%20Coil&limit=20").json()
+        assert len([e for e in by_name if e["listing_id"] == "shared_l1"]) == 1
+        # Per-search view still returns that search's row
+        assert len(client.get("/api/events?search_id=s_trunc&limit=20").json()) == 1
+        assert len(client.get("/api/events?search_id=s_sib&limit=20").json()) == 1
+
+        # Legacy event without direct_trade_url gets backfilled on GET /api/events
+        legacy_hit = ScoredHit(
+            listing_id="legacy_1",
+            search_id="s_sib",
+            item_name="Liminal Coil",
+            base_type="Twisted Wand",
+            listed_raw="90 exalted",
+            listed_exalt=90.0,
+            tier=0,
+            mode="pareto_only",
+            bucket_key="b0",
+            received_at=now.isoformat(),
+            fx_status="ok",
+        )
+        repo.save_live_event(legacy_hit, 90.0, "exalted", False)
+        ev_legacy = [e for e in client.get("/api/events?search_id=s_sib").json() if e["listing_id"] == "legacy_1"][0]
+        assert ev_legacy["direct_trade_url"] and ev_legacy["direct_trade_url"].startswith("https://www.pathofexile.com/trade2/search/poe2/")
+    repo.close()
+
+
+# ---------------------------------------------------------------------------
+# 8. V2 Schema Migration, Backfill & Broad Seller URL Tests
+# ---------------------------------------------------------------------------
+
+
+def test_v2_additive_migration_from_legacy_db(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy_v1.db"
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE watchlists (
+                search_id TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                league TEXT NOT NULL,
+                search_url TEXT NOT NULL,
+                instant_buyout_only INTEGER NOT NULL DEFAULT 1,
+                config_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                last_bootstrapped_at TEXT,
+                listing_count INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE listings (
+                listing_id TEXT NOT NULL,
+                search_id TEXT NOT NULL,
+                indexed_at TEXT,
+                first_seen_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                gone_at TEXT,
+                estimated_sold INTEGER NOT NULL DEFAULT 0,
+                price_amount REAL,
+                price_currency TEXT,
+                price_exalt REAL,
+                fx_status TEXT NOT NULL,
+                has_buyout_fee INTEGER NOT NULL DEFAULT 0,
+                source TEXT NOT NULL DEFAULT 'bootstrap',
+                features_json TEXT,
+                raw_json TEXT,
+                PRIMARY KEY (search_id, listing_id)
+            );
+            INSERT INTO watchlists VALUES (
+                'old_s', 'Legacy WL', 'Standard', 'https://www.pathofexile.com/trade2/search/poe2/old_s',
+                1, '{}', '2026-01-01T00:00:00+00:00', NULL, 1
+            );
+            INSERT INTO listings VALUES (
+                'old_l', 'old_s', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00+00:00',
+                '2026-01-01T00:00:00+00:00', NULL, 0, 100.0, 'exalted', 100.0, 'ok', 1,
+                'bootstrap', '{"item_name":"Liminal Coil","base_type":"Twisted Wand","rarity":"unique"}', '{}'
+            );
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    init_db(db_path)
+    init_db(db_path)  # idempotent second run
+
+    conn = connect(db_path)
+    try:
+        listing_cols = {r["name"] for r in conn.execute("PRAGMA table_info(listings)").fetchall()}
+        expected_v2_cols = {
+            "lifecycle_status",
+            "last_verified_at",
+            "gone_verified_at",
+            "sold_confidence",
+            "repriced_to_id",
+            "socketed_value_exalt",
+            "net_price_exalt",
+        }
+        assert expected_v2_cols.issubset(listing_cols)
+
+        row = conn.execute(
+            "SELECT lifecycle_status, last_verified_at, sold_confidence, net_price_exalt, item_group "
+            "FROM listings WHERE search_id = 'old_s' AND listing_id = 'old_l'"
+        ).fetchone()
+        assert row is not None
+        assert row["lifecycle_status"] == "active"
+        assert row["last_verified_at"] is None
+        assert row["sold_confidence"] is None
+        assert row["net_price_exalt"] is None
+        assert row["item_group"] == "unique:liminal coil"
+
+        tables = {
+            r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        assert {"app_logs", "market_priors", "static_trade_cache", "watchlist_suggestions"}.issubset(tables)
+
+        indexes = {
+            r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()
+        }
+        assert {"idx_app_logs_ts", "idx_suggestions_status"}.issubset(indexes)
+    finally:
+        conn.close()
+
+
+def test_v2_events_backfill_and_broad_seller_url(tmp_path: Path) -> None:
+    import base64
+    import gzip
+
+    def _decode_trade_query(url: str) -> dict[str, Any]:
+        encoded = url.rstrip("/").rsplit("/", 1)[-1]
+        return json.loads(gzip.decompress(base64.urlsafe_b64decode(encoded)).decode("utf-8"))
+
+    app, repo, scorer, alerts, sse_bus = _build_test_app(tmp_path)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with TestClient(app) as client:
+        client.post(
+            "/api/watchlists/bootstrap",
+            json={
+                "search_id": "v2_urls",
+                "label": "Liminal Coil",
+                "league": LEAGUE,
+                "search_url": f"https://www.pathofexile.com/trade2/search/poe2/{LEAGUE}/v2",
+                "items": [],
+            },
+        )
+
+        # Seed a legacy listing row with rich features_json and has_buyout_fee=False (status -> "available")
+        repo.upsert_listing(
+            "v2_urls",
+            {
+                "listing_id": "leg_rich",
+                "league": LEAGUE,
+                "item_name": "Liminal Coil",
+                "item_group": "unique:liminal coil",
+                "indexed_at": now_iso,
+                "price_amount": 150.0,
+                "price_currency": "exalted",
+                "price_exalt": 150.0,
+                "fx_status": "ok",
+                "has_buyout_fee": False,
+                "features": {
+                    "item_name": "Liminal Coil",
+                    "base_type": "Chain Mail",
+                    "rarity": "unique",
+                    "identified": True,
+                    "account_name": "LegacySeller",
+                    "fee_gold": 42000,
+                    "ilvl": 82,
+                    "quality": 20,
+                    "corrupted": True,
+                    "socket_count": 2,
+                    "mod_values": {"explicit.stat_1": 75.0},
+                    "explicit_stat_hashes": ["explicit.stat_1"],
+                },
+            },
+        )
+
+        # Verify lookup_listing_features_map directly (empty, duplicates, hit)
+        assert repo.lookup_listing_features_map([]) == {}
+        fmap = repo.lookup_listing_features_map([("v2_urls", "leg_rich"), ("v2_urls", "leg_rich"), ("v2_urls", "missing")])
+        assert list(fmap.keys()) == [("v2_urls", "leg_rich")]
+        assert fmap[("v2_urls", "leg_rich")]["account_name"] == "LegacySeller"
+        assert fmap[("v2_urls", "leg_rich")]["has_buyout_fee"] is False
+        assert fmap[("v2_urls", "leg_rich")]["price_amount"] == pytest.approx(150.0)
+        assert fmap[("v2_urls", "leg_rich")]["price_currency"] == "exalted"
+
+        # Save legacy event missing account_name, direct_trade_url, and broad_seller_url
+        legacy_ev = ScoredHit(
+            listing_id="leg_rich",
+            search_id="v2_urls",
+            item_name="Liminal Coil",
+            base_type="Chain Mail",
+            listed_raw="150 exalted",
+            listed_exalt=150.0,
+            tier=1,
+            mode="pareto_only",
+            bucket_key="b0",
+            received_at=now_iso,
+            fx_status="ok",
+        )
+        repo.save_live_event(legacy_ev, 150.0, "exalted", False)
+
+        # Also save a legacy event with no matching listings row -> defaults status_option to "securable"
+        orphan_ev = legacy_ev.model_copy(update={"listing_id": "leg_orphan"})
+        repo.save_live_event(orphan_ev, 150.0, "exalted", False)
+
+        events = {e["listing_id"]: e for e in client.get("/api/events?search_id=v2_urls").json()}
+        leg = events["leg_rich"]
+        assert leg["account_name"] == "LegacySeller"
+        assert leg["direct_trade_url"] and leg["broad_seller_url"]
+        direct_q = _decode_trade_query(leg["direct_trade_url"])
+        broad_q = _decode_trade_query(leg["broad_seller_url"])
+        assert direct_q["status"]["option"] == "available"
+        assert direct_q["filters"]["trade_filters"]["filters"]["account"]["input"] == "LegacySeller"
+        assert broad_q["status"]["option"] == "available"
+        assert broad_q["filters"]["trade_filters"]["filters"]["account"]["input"] == "LegacySeller"
+
+        orphan_q = _decode_trade_query(events["leg_orphan"]["direct_trade_url"])
+        assert orphan_q["status"]["option"] == "securable"
+
+        # live-hit populates and persists both direct_trade_url and broad_seller_url
+        live_entry = _make_entry("live_v2", 2, "divine", fee=True, name="Liminal Coil")
+        live_entry["listing"]["account"] = {"name": "LiveSeller"}
+        r_live = client.post(
+            "/api/watchlists/v2_urls/live-hit",
+            json={
+                "league": LEAGUE,
+                "search_url": f"https://www.pathofexile.com/trade2/search/poe2/{LEAGUE}/v2",
+                "source": "live",
+                "items": [live_entry],
+            },
+        )
+        assert r_live.status_code == 200
+        l_hit = r_live.json()["results"][0]
+        assert l_hit["direct_trade_url"]
+        assert l_hit["broad_seller_url"]
+
+        persisted = [e for e in repo.list_events(search_id="v2_urls") if e.listing_id == "live_v2"][0]
+        assert persisted.direct_trade_url == l_hit["direct_trade_url"]
+        assert persisted.broad_seller_url == l_hit["broad_seller_url"]
+    repo.close()

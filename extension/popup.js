@@ -17,8 +17,10 @@
   const reloadTabBtn = document.getElementById("reload-tab-btn");
   const labelInput = document.getElementById("label-input");
   const capInput = document.getElementById("cap-input");
+  const modeSelect = document.getElementById("mode-select");
   const bootstrapBtn = document.getElementById("bootstrap-btn");
   const cancelBtn = document.getElementById("cancel-btn");
+  const refreshIdsBtn = document.getElementById("refresh-ids-btn");
   const progressCard = document.getElementById("progress-card");
   const progressState = document.getElementById("progress-state");
   const progressCounts = document.getElementById("progress-counts");
@@ -34,9 +36,7 @@
   let currentBootstrap = null;
   let pollTimer = null;
 
-  function isBootstrapActive(status) {
-    return status === "running" || status === "waiting" || status === "uploading";
-  }
+  function isBootstrapActive(status) { return status === "running" || status === "waiting" || status === "uploading"; }
 
   function clampCapInput() {
     const raw = Number(capInput.value);
@@ -54,6 +54,9 @@
       (currentSearch.resultCount > 0 || (!currentSearch.directLive && hasHostPermission));
     bootstrapBtn.disabled = !(backendOnline && canTryBootstrap && !active);
     cancelBtn.disabled = !active;
+    if (refreshIdsBtn) {
+      refreshIdsBtn.disabled = !(backendOnline && hasSearch && hasHostPermission && !active);
+    }
   }
 
   function renderProgress(progress) {
@@ -224,10 +227,10 @@
       }
 
       updateNoticeBanner(currentSearch, hasHostPermission);
-
-      if (state && state.bootstrap) {
-        renderProgress(state.bootstrap);
+      if (globalThis.FloorWatchPopupHealth && typeof globalThis.FloorWatchPopupHealth.setContext === "function") {
+        globalThis.FloorWatchPopupHealth.setContext({ tabId: currentTabId, searchId: currentSearch ? currentSearch.searchId : "", url: (state && state.tabUrl) || "", isLiveUrl: Boolean(state && state.isLiveUrl) });
       }
+      if (state && state.bootstrap) { renderProgress(state.bootstrap); }
     } catch (_) {
       searchInfo.style.display = "none";
       searchEmpty.style.display = "block";
@@ -252,6 +255,7 @@
         searchId: currentSearch.searchId,
         label,
         maxItems,
+        sampleMode: modeSelect ? modeSelect.value : "balanced",
       });
 
       if (res && !res.started) {
@@ -290,6 +294,56 @@
       }
     } catch (_) {}
   });
+
+  if (refreshIdsBtn) {
+    refreshIdsBtn.addEventListener("click", async () => {
+      if (!currentSearch) {
+        return;
+      }
+      refreshIdsBtn.disabled = true;
+      refreshIdsBtn.textContent = "Checking...";
+      try {
+        const res = await ext.runtime.sendMessage({
+          type: "REFRESH_SOLD_IDS",
+          tabId: currentTabId,
+          searchId: currentSearch.searchId,
+        });
+        if (res && res.ok) {
+          renderProgress({
+            status: "completed",
+            fetched: 0,
+            total: 0,
+            waitMs: 0,
+            reason: "refresh_ids",
+            message: `Refreshed live IDs: ${res.marked_gone} gone (${res.estimated_sold} likely sold).`,
+          });
+        } else {
+          renderProgress({
+            status: "error",
+            fetched: 0,
+            total: 0,
+            waitMs: 0,
+            reason: "refresh_ids_failed",
+            message: (res && res.error) || "Could not refresh sold IDs.",
+            error: (res && res.error) || "Could not refresh sold IDs.",
+          });
+        }
+      } catch (err) {
+        renderProgress({
+          status: "error",
+          fetched: 0,
+          total: 0,
+          waitMs: 0,
+          reason: "refresh_ids_failed",
+          message: err instanceof Error ? err.message : String(err),
+          error: err instanceof Error ? err.message : String(err),
+        });
+      } finally {
+        refreshIdsBtn.textContent = "Refresh Sold IDs (1 search)";
+        updateButtons();
+      }
+    });
+  }
 
   dashboardBtn.addEventListener("click", () => {
     ext.tabs.create({ url: BACKEND_BASE_URL });

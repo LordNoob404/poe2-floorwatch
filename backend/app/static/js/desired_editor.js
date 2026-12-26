@@ -1,0 +1,156 @@
+import { apiJson, el, showToast } from "./api.js";
+import { renderFeed } from "./feed.js";
+import { state, updateWatchlistState } from "./state.js";
+import { renderWatchlists } from "./watchlists.js";
+
+const GATE_MODES = [
+  ["market_only", "Market Only"],
+  ["fit_and_deal", "Fit & Deal"],
+  ["require_desired_mins", "Require Desired Mins"],
+];
+const FOCUS_TIP = "Opt-in: gently up-weights training loss 1.5x on matching rows without biasing price";
+const NET_RUNE_TIP = "Train using net price after 80% socketed rune value";
+
+function fmtWeight(w) {
+  const n = Number(w);
+  return Number.isFinite(n) ? (Number.isInteger(n) ? String(n) : n.toFixed(1)) + "x" : "2x";
+}
+
+function patchConfig(searchId, patch) {
+  return apiJson("/api/watchlists/" + encodeURIComponent(searchId) + "/config", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+function makeCheckbox(text, checked, tooltip, onChange) {
+  const label = el("label", "checkbox-label");
+  if (tooltip) label.title = tooltip;
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.checked = Boolean(checked);
+  input.addEventListener("change", () => onChange(Boolean(input.checked), input));
+  label.append(input, el("span", "", text));
+  return label;
+}
+
+export async function toggleDesiredMod(hit, mod, btn) {
+  if (!hit || !mod || !mod.stat_hash) return;
+  const wl = state.watchlistById.get(hit.search_id);
+  if (!wl) return;
+  const cfg = wl.config || {};
+  const existing = Array.isArray(cfg.desired_prefs) ? cfg.desired_prefs : [];
+  const idx = existing.findIndex((p) => p && p.target === mod.stat_hash);
+  let nextPrefs;
+  const added = idx < 0;
+  if (!added) {
+    nextPrefs = existing.filter((_p, i) => i !== idx);
+  } else {
+    const polarity = (cfg.polarity_overrides || {})[mod.stat_hash] === "lower" ? "lower" : "higher";
+    nextPrefs = existing.concat([{ target: mod.stat_hash, weight: 3.0, required: false, polarity, label: mod.label || mod.stat_hash }]);
+  }
+  if (btn) btn.disabled = true;
+  try {
+    const updated = await patchConfig(hit.search_id, { desired_prefs: nextPrefs });
+    updateWatchlistState(updated);
+    renderWatchlists();
+    renderFeed();
+    const name = mod.label || mod.stat_hash;
+    showToast(added ? `Pinned desired mod "${name}" (3x)` : `Removed desired mod "${name}"`, "ok");
+  } catch (err) {
+    showToast("Failed to update desired mod: " + err.message, "err");
+    if (btn) btn.disabled = false;
+  }
+}
+
+export function buildDesiredEditor(wl, onUpdated) {
+  const cfg = wl.config || {};
+  const prefs = Array.isArray(cfg.desired_prefs) ? cfg.desired_prefs : [];
+  const box = el("section", "desired-editor");
+  const head = el("div", "desired-head");
+  head.appendChild(el("span", "desired-title", "Desired Mods & Fit Gate"));
+  if (prefs.length > 0) head.appendChild(el("span", "count-pill mono", `${prefs.length} pinned`));
+  box.appendChild(head);
+
+  async function applyPatch(patch, control, okMsg) {
+    if (control) control.disabled = true;
+    try {
+      const updated = await patchConfig(wl.search_id, patch);
+      updateWatchlistState(updated);
+      if (typeof onUpdated === "function") onUpdated(updated);
+      renderFeed();
+      if (okMsg) showToast(okMsg, "ok");
+    } catch (err) {
+      showToast("Failed to update fit config: " + err.message, "err");
+      if (control) control.disabled = false;
+    }
+  }
+
+  const controls = el("div", "desired-controls");
+  const modeWrap = el("label", "input-label");
+  modeWrap.appendChild(el("span", "", "Alert Gate Mode"));
+  const modeSel = el("select", "select-input");
+  GATE_MODES.forEach(([val, label]) => {
+    const opt = el("option", "", label);
+    opt.value = val;
+    modeSel.appendChild(opt);
+  });
+  modeSel.value = cfg.alert_gate_mode || "market_only";
+  modeSel.addEventListener("change", () => applyPatch({ alert_gate_mode: modeSel.value }, modeSel, `Gate mode set to ${modeSel.value}`));
+  modeWrap.appendChild(modeSel);
+
+  const fitWrap = el("label", "input-label");
+  fitWrap.appendChild(el("span", "", "Min Fit Score"));
+  const fitInput = el("input", "num-input");
+  fitInput.type = "number"; fitInput.min = "0"; fitInput.max = "100"; fitInput.step = "1";
+  fitInput.value = String(cfg.min_fit_score ?? 0);
+  fitInput.addEventListener("change", () => {
+    const n = Number(fitInput.value);
+    if (!Number.isFinite(n) || n < 0 || n > 100) {
+      showToast("Min Fit Score must be between 0 and 100", "err");
+      fitInput.value = String(cfg.min_fit_score ?? 0);
+      return;
+    }
+    applyPatch({ min_fit_score: n }, fitInput, `Min Fit Score set to ${n}`);
+  });
+  fitWrap.appendChild(fitInput);
+  controls.append(modeWrap, fitWrap);
+  box.appendChild(controls);
+
+  const checkRow = el("div", "desired-check-row");
+  checkRow.append(
+    makeCheckbox("Focus training on desired", cfg.focus_training_on_desired, FOCUS_TIP, (c, i) =>
+      applyPatch({ focus_training_on_desired: c }, i, c ? "Desired focus weighting enabled" : "Desired focus weighting disabled")),
+    makeCheckbox("Use net rune price", cfg.use_net_rune_price, NET_RUNE_TIP, (c, i) =>
+      applyPatch({ use_net_rune_price: c }, i, c ? "Net rune pricing enabled" : "Net rune pricing disabled")),
+  );
+  box.appendChild(checkRow);
+
+  if (prefs.length === 0) {
+    box.appendChild(el("div", "desired-empty", "No desired mods pinned — click ★ Desire on any hit mod row."));
+    return box;
+  }
+
+  const chips = el("div", "desired-chips");
+  prefs.forEach((pref, idx) => {
+    const chip = el("span", "desired-chip");
+    const labelText = pref.label || pref.target;
+    const lbl = el("span", "desired-chip-label", labelText);
+    lbl.title = pref.target || labelText;
+    chip.append(lbl, el("span", "desired-chip-meta mono", fmtWeight(pref.weight)));
+    if (typeof pref.min_value === "number" && Number.isFinite(pref.min_value)) {
+      chip.appendChild(el("span", "desired-chip-meta mono", `min ${pref.min_value}`));
+    }
+    if (pref.required) chip.appendChild(el("span", "desired-chip-req", "req"));
+    const rmBtn = el("button", "desired-chip-remove", "×");
+    rmBtn.type = "button";
+    rmBtn.title = `Remove ${labelText}`;
+    rmBtn.setAttribute("aria-label", `Remove ${labelText}`);
+    rmBtn.addEventListener("click", () => applyPatch({ desired_prefs: prefs.filter((_p, i) => i !== idx) }, rmBtn, `Removed desired mod "${labelText}"`));
+    chip.appendChild(rmBtn);
+    chips.appendChild(chip);
+  });
+  box.appendChild(chips);
+  return box;
+}

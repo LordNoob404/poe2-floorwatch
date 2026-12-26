@@ -100,7 +100,8 @@
       margin-bottom: 3px;
     }
     input[type="text"],
-    input[type="number"] {
+    input[type="number"],
+    select {
       width: 100%;
       padding: 6px 8px;
       border-radius: 6px;
@@ -110,7 +111,8 @@
       font-size: 12px;
       outline: none;
     }
-    input:focus {
+    input:focus,
+    select:focus {
       border-color: #38bdf8;
     }
     .actions {
@@ -201,6 +203,9 @@
     .status-msg.ok {
       color: #a7f3d0;
     }
+    .status-msg:empty {
+      display: none;
+    }
     .notice-banner {
       display: none;
       margin-bottom: 10px;
@@ -233,6 +238,24 @@
     .btn-helper:hover:not(:disabled) {
       background: #475569;
     }
+    .lh-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+    .lh-head .card-title { margin-bottom: 0; }
+    .lh-pill { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.04em; background: #334155; color: #e2e8f0; }
+    .lh-connected { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.45); }
+    .lh-idle { background: rgba(245, 158, 11, 0.18); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.4); }
+    .lh-stale, .lh-error, .lh-backend_offline { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.45); }
+    .lh-metrics { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: #94a3b8; margin-bottom: 6px; }
+    .lh-metrics b { color: #f1f5f9; font-weight: 600; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .lh-flush { padding: 2px 7px; font-size: 10px; background: #334155; border-color: #475569; color: #e2e8f0; }
+    .lh-toggle { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: #cbd5e1; padding: 4px 0; border-top: 1px solid #334155; border-bottom: 1px solid #334155; margin-bottom: 6px; }
+    .lh-toggle label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 11px; color: #cbd5e1; cursor: pointer; }
+    .lh-hint { font-size: 10px; color: #64748b; }
+    .lh-hint.warn { color: #fca5a5; font-weight: 600; }
+    .lh-logs { display: flex; flex-direction: column; gap: 2px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10px; }
+    .lh-log-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #94a3b8; }
+    .lh-lvl-warn { color: #fcd34d; }
+    .lh-lvl-error { color: #fca5a5; }
+    .lh-log-empty { color: #64748b; font-style: italic; }
   </style>
 </head>
 <body>
@@ -271,12 +294,25 @@
       <label for="cap-input">Item Cap (10 - 400)</label>
       <input id="cap-input" type="number" min="10" max="400" step="10" value="250">
     </div>
+    <div class="field">
+      <label for="mode-select">Sampling Strategy</label>
+      <select id="mode-select">
+        <option value="balanced" selected>Balanced (Price ↑ + Newest)</option>
+        <option value="stratified">Full Stratified (Price ↑ + Newest + Corrupted)</option>
+        <option value="page">Page Only (Price ↑)</option>
+      </select>
+    </div>
   </div>
 
   <div class="actions">
     <button id="bootstrap-btn" class="btn-primary" disabled>Bootstrap Watchlist</button>
     <button id="cancel-btn" class="btn-cancel" disabled>Cancel</button>
   </div>
+  <div class="actions" style="margin-top: -4px;">
+    <button id="refresh-ids-btn" type="button" class="btn-cancel" style="flex: 1; padding: 7px 6px; font-size: 11px;" disabled>Refresh Sold IDs (1 search)</button>
+    <button id="verify-sold-btn" type="button" class="btn-cancel" style="flex: 1; padding: 7px 6px; font-size: 11px;" disabled>Verify Sold (/fetch)</button>
+  </div>
+  <div id="verify-sold-msg" class="status-msg" style="margin: -4px 0 8px;"></div>
 
   <div id="progress-card" class="card progress-wrap">
     <div class="progress-meta">
@@ -289,8 +325,29 @@
     <div id="status-msg" class="status-msg"></div>
   </div>
 
+  <div id="live-health-card" class="card">
+    <div class="lh-head">
+      <div class="card-title">Live Health</div>
+      <span id="lh-status-pill" class="lh-pill lh-idle">Checking</span>
+    </div>
+    <div class="lh-metrics">
+      <span>Last hit: <b id="lh-last-hit">none</b></span>
+      <span>Q: <b id="lh-queue">0</b></span>
+      <span>Err: <b id="lh-errors">0</b></span>
+      <button id="lh-flush-btn" type="button" class="lh-flush" disabled>Flush</button>
+    </div>
+    <div class="lh-toggle">
+      <label><input id="lh-autorefresh-cb" type="checkbox" disabled> Auto-refresh IDs (12m)</label>
+      <span id="lh-autorefresh-hint" class="lh-hint">Open /live tab</span>
+    </div>
+    <div id="lh-logs" class="lh-logs">
+      <div class="lh-log-empty">No recent logs.</div>
+    </div>
+  </div>
+
   <button id="dashboard-btn" class="btn-link">Open Dashboard (127.0.0.1:8787)</button>
 
+  <script src="lib/popup_health.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

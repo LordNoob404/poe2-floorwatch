@@ -9,6 +9,7 @@ from typing import Any, Literal
 import numpy as np
 from scipy.stats import chi2
 
+from app.features.corruption import effective_vaal_bounds
 from app.schemas import ExtractedItem, ModRollSummary
 
 _MAX_DP_MODS = 8
@@ -141,6 +142,22 @@ def compute_weighted_roll_percentile(
     polarities = polarity_overrides or {}
     explicit_hashes = extracted.explicit_stat_hashes or list(extracted.mod_values.keys())
 
+    has_vaal_oob = False
+    if extracted.corrupted:
+        for h in explicit_hashes:
+            if h not in extracted.mod_values:
+                continue
+            rb = extracted.mod_bounds.get(h)
+            if rb is None or len(rb) != 2:
+                continue
+            lo, hi = (float(rb[0]), float(rb[1])) if float(rb[0]) <= float(rb[1]) else (float(rb[1]), float(rb[0]))
+            if hi <= lo:
+                continue
+            vv = float(extracted.mod_values[h])
+            if vv < lo - 1e-9 or vv > hi + 1e-9:
+                has_vaal_oob = True
+                break
+
     dp_items: list[tuple[float, float, float, str, float]] = []
     for h in explicit_hashes:
         if h not in extracted.mod_values:
@@ -155,10 +172,11 @@ def compute_weighted_roll_percentile(
         if b <= a:
             continue
         v = float(extracted.mod_values[h])
+        eff_a, eff_b = effective_vaal_bounds(a, b, v) if has_vaal_oob else (a, b)
         polarity = polarities.get(h, "higher")
         raw_w = mod_weights.get(h, 1.0)
         w = float(raw_w) if isinstance(raw_w, (int, float)) and not isinstance(raw_w, bool) else 1.0
-        dp_items.append((v, a, b, polarity, w))
+        dp_items.append((v, eff_a, eff_b, polarity, w))
 
     if not dp_items:
         return None
@@ -216,6 +234,22 @@ def compute_roll_percentiles(
     emp_ps: list[float] = []
     summaries: list[ModRollSummary] = []
 
+    has_vaal_oob = False
+    if extracted.corrupted:
+        for h in explicit_hashes:
+            if h not in extracted.mod_values:
+                continue
+            rb = extracted.mod_bounds.get(h)
+            if rb is None or len(rb) != 2:
+                continue
+            lo, hi = (float(rb[0]), float(rb[1])) if float(rb[0]) <= float(rb[1]) else (float(rb[1]), float(rb[0]))
+            if hi <= lo:
+                continue
+            vv = float(extracted.mod_values[h])
+            if vv < lo - 1e-9 or vv > hi + 1e-9:
+                has_vaal_oob = True
+                break
+
     for h in explicit_hashes:
         if h not in extracted.mod_values:
             continue
@@ -234,12 +268,13 @@ def compute_roll_percentiles(
                 a, b = b, a
             mod_range = [a, b]
             if b > a:
+                eff_a, eff_b = effective_vaal_bounds(a, b, v) if has_vaal_oob else (a, b)
                 if polarity == "lower":
-                    p_i = (v - a + 1.0) / (b - a + 1.0)
+                    p_i = (v - eff_a + 1.0) / (eff_b - eff_a + 1.0)
                 else:
-                    p_i = (b - v + 1.0) / (b - a + 1.0)
+                    p_i = (eff_b - v + 1.0) / (eff_b - eff_a + 1.0)
                 p_i = _clip_prob(p_i)
-                exact_items.append((v, a, b, polarity, 1.0))
+                exact_items.append((v, eff_a, eff_b, polarity, 1.0))
                 top_pct = round(p_i * 100.0, 2)
         else:
             pool_vals = pool_by_hash.get(h)
@@ -271,5 +306,35 @@ def compute_roll_percentiles(
         roll_top_pct = math.exp(log_mean) * 100.0
     else:
         roll_top_pct = None
+
+    # Append enchant mods to mod_summary for UI visibility without changing explicit roll_top_pct.
+    explicit_set = set(explicit_hashes)
+    for eh in extracted.enchant_hashes:
+        if eh in explicit_set or eh not in extracted.mod_values:
+            continue
+        ev = float(extracted.mod_values[eh])
+        raw_lbl = extracted.mod_labels.get(eh, eh)
+        elbl = raw_lbl if raw_lbl.startswith("[Enchant]") else f"[Enchant] {raw_lbl}"
+        epol = polarities.get(eh, "higher")
+        raw_eb = extracted.mod_bounds.get(eh)
+        e_range: list[float] | None = None
+        e_top: float | None = None
+        if raw_eb is not None and len(raw_eb) == 2:
+            ea, eb = float(raw_eb[0]), float(raw_eb[1])
+            if ea > eb:
+                ea, eb = eb, ea
+            e_range = [ea, eb]
+            if eb > ea:
+                p_e = (ev - ea + 1.0) / (eb - ea + 1.0) if epol == "lower" else (eb - ev + 1.0) / (eb - ea + 1.0)
+                e_top = round(_clip_prob(p_e) * 100.0, 2)
+        summaries.append(
+            ModRollSummary(
+                label=elbl,
+                value=ev,
+                range=e_range,
+                top_pct=e_top,
+                stat_hash=eh,
+            )
+        )
 
     return roll_top_pct, summaries

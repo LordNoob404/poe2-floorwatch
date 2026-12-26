@@ -9,8 +9,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 from app.features.percentiles import compute_roll_percentiles, compute_weighted_roll_percentile
+from app.features.preferences import compute_player_fit
 from app.ml.pareto import find_pareto_floor, make_bucket_key
-from app.ml.quantile_model import DEFAULT_MODELS_DIR, predict_model_details, train_quantile_model
+from app.ml.quantile_model import (
+    DEFAULT_MODELS_DIR,
+    model_artifact_path,
+    predict_model_details,
+    train_quantile_model,
+)
 from app.schemas import ExtractedItem, ModelDiagnostics, ScoredHit, WatchlistConfig
 
 
@@ -18,25 +24,59 @@ def _now_utc_iso() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _compute_listing_age_hours(indexed_at: str | None, fallback_age: float | None) -> float | None:
+    if isinstance(indexed_at, str) and indexed_at.strip():
+        text = indexed_at.strip()
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(text)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            now_dt = datetime.now(timezone.utc)
+            return round(max(0.0, (now_dt - dt.astimezone(timezone.utc)).total_seconds() / 3600.0), 2)
+        except ValueError:
+            pass
+    if isinstance(fallback_age, (int, float)) and not isinstance(fallback_age, bool):
+        return round(max(0.0, float(fallback_age)), 2)
+    return None
+
+
 def _clip01(val: float) -> float:
-    if val < 0.0:
-        return 0.0
-    if val > 1.0:
-        return 1.0
-    return val
+    return 0.0 if val < 0.0 else (1.0 if val > 1.0 else val)
+
+
+def _resolve_socketed_value(
+    rune_valuer: Any, league: str, rune_names: list[str], fallback: float | None
+) -> float | None:
+    if rune_valuer is None or not rune_names:
+        return fallback
+    try:
+        fn = rune_valuer.value_runes if hasattr(rune_valuer, "value_runes") else rune_valuer
+        val = fn(league, rune_names) if callable(fn) else None
+    except Exception:
+        return fallback
+    if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val)) and float(val) >= 0.0:
+        return float(val)
+    return fallback
 
 
 class FloorScorer:
     """Scores PoE2 listings via conservative consensus of Pareto and quantile clearing floors."""
 
-    def __init__(self, models_dir: Path | str | None = None) -> None:
+    def __init__(self, models_dir: Path | str | None = None, rune_valuer: Any = None) -> None:
         self.models_dir = Path(models_dir) if models_dir is not None else DEFAULT_MODELS_DIR
+        self.rune_valuer = rune_valuer
         self._bundles: dict[str, dict[str, Any] | None] = {}
 
     def _get_bundle(self, search_id: str) -> dict[str, Any] | None:
         if search_id in self._bundles:
             return self._bundles[search_id]
-        artifact = self.models_dir / f"{search_id}.pkl"
+        artifact = model_artifact_path(self.models_dir, search_id)
+        if not artifact.is_file() and len(search_id) <= 180:
+            legacy = self.models_dir / f"{search_id}.pkl"
+            if legacy.is_file():
+                artifact = legacy
         if artifact.is_file():
             try:
                 with artifact.open("rb") as fh:
@@ -59,15 +99,20 @@ class FloorScorer:
         listings: list[dict[str, Any]],
         config: WatchlistConfig,
         instant_buyout_only: bool = True,
+        model_key: str | None = None,
     ) -> ModelDiagnostics:
+        effective_key = model_key or search_id
         diagnostics, bundle = train_quantile_model(
-            search_id=search_id,
+            search_id=effective_key,
             listings=listings,
             models_dir=self.models_dir,
             instant_buyout_only=instant_buyout_only,
             polarity_overrides=config.polarity_overrides,
+            desired_prefs=config.desired_prefs,
+            focus_training_on_desired=config.focus_training_on_desired,
+            use_net_rune_price=config.use_net_rune_price,
         )
-        self._bundles[search_id] = bundle
+        self._bundles[effective_key] = bundle
         return diagnostics
 
     def score(
@@ -80,69 +125,90 @@ class FloorScorer:
         config: WatchlistConfig,
         active_listings: list[dict[str, Any]],
         instant_buyout_only: bool = True,
+        model_key: str | None = None,
+        rune_valuer: Any = None,
+        league: str | None = None,
     ) -> ScoredHit:
+        effective_key = model_key or search_id
         received_at = _now_utc_iso()
+        rv_league = league or (effective_key.split("|", 1)[0] if "|" in effective_key else "")
+        sock_val = _resolve_socketed_value(
+            rune_valuer if rune_valuer is not None else self.rune_valuer,
+            rv_league,
+            extracted.socketed_rune_names,
+            extracted.socketed_value_exalt,
+        )
+        net_px = (
+            max(0.0, listed_exalt - 0.8 * sock_val)
+            if (listed_exalt is not None and sock_val is not None)
+            else extracted.net_price_exalt
+        )
+        fit_score, desired_top_pct, meets_mins = (
+            compute_player_fit(extracted, config.desired_prefs, active_listings, config.polarity_overrides)
+            if config.desired_prefs
+            else (None, None, None)
+        )
+        v2_fields: dict[str, Any] = {
+            "empty_socket_count": extracted.empty_socket_count,
+            "filled_socket_count": extracted.filled_socket_count,
+            "socketed_rune_names": list(extracted.socketed_rune_names),
+            "socketed_gem_details": list(extracted.socketed_gem_details),
+            "socketed_value_exalt": sock_val,
+            "net_price_exalt": net_px,
+            "player_fit_score": fit_score,
+            "desired_roll_top_pct": desired_top_pct,
+            "meets_desired_mins": meets_mins,
+        }
         bucket_key = make_bucket_key(
             extracted.granted_skill_level,
             extracted.socket_count,
             extracted.corrupted,
             extracted.enchant_hashes,
         )
-        roll_top_pct, mod_summary = compute_roll_percentiles(
-            extracted,
-            active_listings,
-            polarity_overrides=config.polarity_overrides,
-        )
-        bundle = self._get_bundle(search_id)
-        mode: Literal["dual", "pareto_only"] = "dual" if bundle is not None else "pareto_only"
-        mod_weights = bundle.get("mod_weights") if bundle is not None else None
-        weighted_roll_top_pct = (
-            compute_weighted_roll_percentile(
+        if extracted.identified:
+            roll_top_pct, mod_summary = compute_roll_percentiles(
                 extracted,
-                mod_weights,
+                active_listings,
                 polarity_overrides=config.polarity_overrides,
             )
-            if mod_weights
-            else None
-        )
-        fee_gold = extracted.fee_gold
-
-        if fx_status != "ok" or listed_exalt is None:
-            return ScoredHit(
-                listing_id=extracted.listing_id,
-                search_id=search_id,
-                item_name=extracted.item_name,
-                base_type=extracted.base_type,
-                listed_raw=listed_raw,
-                listed_exalt=listed_exalt,
-                pareto_floor_exalt=None,
-                model_floor_exalt=None,
-                model_median_exalt=None,
-                spread_ratio=None,
-                effective_floor_exalt=None,
-                discount_pct=None,
-                abs_savings_exalt=None,
-                roll_top_pct=roll_top_pct,
-                weighted_roll_top_pct=weighted_roll_top_pct,
-                fee_gold=fee_gold,
-                expected_profit_exalt=None,
-                exalt_per_10k_gold=None,
-                deal_score=None,
-                bucket_sigma=None,
-                tier=0,
-                mode=mode,
-                bucket_key=bucket_key,
-                bucket_fallback=False,
-                pareto_soft=False,
-                pareto_outlier_trimmed=False,
-                snr_sigma=None,
-                mod_summary=mod_summary,
-                received_at=received_at,
-                new_market_high_roll=False,
-                comparable_ids=[],
-                fx_status=fx_status,
-                alert_dispatched=False,
+            bundle = self._get_bundle(effective_key)
+            mode: Literal["dual", "pareto_only"] = "dual" if bundle is not None else "pareto_only"
+            mod_weights = bundle.get("mod_weights") if bundle is not None else None
+            weighted_roll_top_pct = (
+                compute_weighted_roll_percentile(
+                    extracted,
+                    mod_weights,
+                    polarity_overrides=config.polarity_overrides,
+                )
+                if mod_weights
+                else None
             )
+        else:
+            roll_top_pct = None
+            mod_summary = []
+            bundle = None
+            mode = "pareto_only"
+            mod_weights = None
+            weighted_roll_top_pct = None
+        fee_gold = extracted.fee_gold
+        listing_age_hours = _compute_listing_age_hours(extracted.indexed_at, extracted.age_hours)
+
+        base_hit: dict[str, Any] = {
+            "listing_id": extracted.listing_id, "search_id": search_id,
+            "item_name": extracted.item_name, "base_type": extracted.base_type,
+            "listed_raw": listed_raw, "listed_exalt": listed_exalt,
+            "roll_top_pct": roll_top_pct, "weighted_roll_top_pct": weighted_roll_top_pct,
+            "fee_gold": fee_gold, "mode": mode, "mod_summary": mod_summary,
+            "received_at": received_at, "fx_status": fx_status, "alert_dispatched": False,
+            "indexed_at": extracted.indexed_at, "listing_age_hours": listing_age_hours,
+            "identified": extracted.identified, "corrupted": extracted.corrupted,
+            "socket_count": extracted.socket_count, "quality": extracted.quality,
+            "ilvl": extracted.ilvl, "granted_skill_level": extracted.granted_skill_level,
+            "rune_mods": list(extracted.rune_mod_labels), "account_name": extracted.account_name,
+            **v2_fields,
+        }
+        if fx_status != "ok" or listed_exalt is None:
+            return ScoredHit(tier=0, bucket_key=bucket_key, **base_hit)
 
         pareto = find_pareto_floor(
             extracted,
@@ -219,16 +285,31 @@ class FloorScorer:
             if abs_savings_exalt < config.min_savings_exalt:
                 tier = 0
 
-            # SNR noise guard for model-only (no Pareto anchor) dual-mode alerts.
+            # SNR noise guard for unanchored or noisy-bucket dual-mode alerts.
+            pareto_anchored = (
+                pareto_floor is not None
+                and len(pareto["comparable_ids"]) >= 2
+                and (model_floor is None or pareto_floor <= model_floor * 1.5)
+            )
             if (
                 mode == "dual"
                 and config.min_snr_sigma > 0.0
                 and snr_sigma is not None
                 and snr_sigma < config.min_snr_sigma
-                and pareto_floor is None
-                and tier > 1
+                and not pareto_anchored
             ):
-                tier = 1
+                if bucket_sigma is not None and bucket_sigma >= 1.5 and snr_sigma < 1.0:
+                    tier = 0
+                elif tier > 1:
+                    tier = 1
+
+            # Layer B alert gating (never alters market floors).
+            if config.alert_gate_mode == "require_desired_mins" and meets_mins is False:
+                tier = 0
+            elif config.alert_gate_mode == "fit_and_deal" and (
+                meets_mins is False or (fit_score is not None and fit_score < config.min_fit_score)
+            ):
+                tier = 0
 
         expected_profit_exalt = (model_median - listed_exalt) if model_median is not None else None
         exalt_per_10k_gold = (
@@ -239,49 +320,43 @@ class FloorScorer:
 
         deal_score: float | None = None
         if effective_floor is not None and listed_exalt > 0.0:
-            s_disc = _clip01((discount_pct or 0.0) / 0.50) * 40.0
-            s_snr = _clip01((snr_sigma or 0.0) / 3.0) * 25.0
-            s_liq = (1.0 - _clip01(spread_ratio if spread_ratio is not None else 0.2)) * 15.0
-            roll_for_score = (
-                weighted_roll_top_pct
-                if weighted_roll_top_pct is not None
-                else (roll_top_pct if roll_top_pct is not None else 50.0)
-            )
-            s_roll = _clip01(1.0 - (roll_for_score / 100.0)) * 20.0
-            deal_score = round(min(100.0, max(0.0, s_disc + s_snr + s_liq + s_roll)), 1)
+            disc = discount_pct or 0.0
+            if disc <= 0.0 or (abs_savings_exalt is not None and abs_savings_exalt <= 0.0):
+                deal_score = 0.0
+            else:
+                s_disc = _clip01(disc / 0.50) * 40.0
+                s_snr = _clip01((snr_sigma or 0.0) / 3.0) * 25.0
+                s_liq = (1.0 - _clip01(spread_ratio if spread_ratio is not None else 0.2)) * 15.0
+                roll_for_score = (
+                    weighted_roll_top_pct
+                    if weighted_roll_top_pct is not None
+                    else roll_top_pct
+                )
+                s_roll = (
+                    _clip01(1.0 - (roll_for_score / 100.0)) * 20.0
+                    if roll_for_score is not None
+                    else 0.0
+                )
+                deal_score = round(min(100.0, max(0.0, s_disc + s_snr + s_liq + s_roll)), 1)
+                if listing_age_hours is not None and listing_age_hours > 24.0 and deal_score > 0.0:
+                    freshness = max(0.35, 1.0 - 0.15 * math.log2(listing_age_hours / 24.0))
+                    deal_score = round(deal_score * freshness, 1)
+
+        # Safety cap: unidentified uniques lack roll info and must never fire deal alerts.
+        if not extracted.identified:
+            tier = 0
+            deal_score = None
 
         return ScoredHit(
-            listing_id=extracted.listing_id,
-            search_id=search_id,
-            item_name=extracted.item_name,
-            base_type=extracted.base_type,
-            listed_raw=listed_raw,
-            listed_exalt=listed_exalt,
-            pareto_floor_exalt=pareto_floor,
-            model_floor_exalt=model_floor,
-            model_median_exalt=model_median,
-            spread_ratio=spread_ratio,
-            effective_floor_exalt=effective_floor,
-            discount_pct=discount_pct,
-            abs_savings_exalt=abs_savings_exalt,
-            roll_top_pct=roll_top_pct,
-            weighted_roll_top_pct=weighted_roll_top_pct,
-            fee_gold=fee_gold,
-            expected_profit_exalt=expected_profit_exalt,
-            exalt_per_10k_gold=exalt_per_10k_gold,
-            deal_score=deal_score,
-            bucket_sigma=bucket_sigma,
-            tier=tier,
-            mode=mode,
-            bucket_key=pareto["bucket_key"],
+            pareto_floor_exalt=pareto_floor, model_floor_exalt=model_floor,
+            model_median_exalt=model_median, spread_ratio=spread_ratio,
+            effective_floor_exalt=effective_floor, discount_pct=discount_pct,
+            abs_savings_exalt=abs_savings_exalt, expected_profit_exalt=expected_profit_exalt,
+            exalt_per_10k_gold=exalt_per_10k_gold, deal_score=deal_score,
+            bucket_sigma=bucket_sigma, tier=tier, bucket_key=pareto["bucket_key"],
             bucket_fallback=pareto["bucket_fallback"],
             pareto_soft=bool(pareto.get("pareto_soft", False)),
             pareto_outlier_trimmed=bool(pareto.get("pareto_outlier_trimmed", False)),
-            snr_sigma=snr_sigma,
-            mod_summary=mod_summary,
-            received_at=received_at,
-            new_market_high_roll=pareto["new_market_high_roll"],
-            comparable_ids=pareto["comparable_ids"],
-            fx_status=fx_status,
-            alert_dispatched=False,
+            snr_sigma=snr_sigma, new_market_high_roll=pareto["new_market_high_roll"],
+            comparable_ids=pareto["comparable_ids"], **base_hit,
         )
