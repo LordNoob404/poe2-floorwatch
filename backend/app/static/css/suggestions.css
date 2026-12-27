@@ -146,8 +146,23 @@
 .desire-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .desire-btn.active { border-color: rgba(217, 165, 74, 0.6); background: var(--accent-soft); color: var(--accent); }
 .desire-btn:disabled { opacity: 0.5; cursor: wait; }
+.focus-only-btn {
+  display: inline-flex; align-items: center; gap: 2px; padding: 1px 6px;
+  border-radius: 5px; font-family: inherit; font-size: 10px; font-weight: 700;
+  cursor: pointer; border: 1px solid var(--border-strong);
+  background: var(--bg-elevated); color: var(--text-muted);
+}
+.focus-only-btn:hover:not(:disabled) { border-color: #38bdf8; color: #38bdf8; background: rgba(56, 189, 248, 0.14); }
+.focus-only-btn.active { border-color: rgba(56, 189, 248, 0.7); background: rgba(56, 189, 248, 0.18); color: #7dd3fc; }
+.focus-only-btn:disabled { opacity: 0.5; cursor: wait; }
+.mod-item.focused-mod { border-color: rgba(56, 189, 248, 0.55); background: rgba(56, 189, 248, 0.06); }
+.mod-item.muted-mod { opacity: 0.52; }
 
 .gem-list { display: flex; flex-wrap: wrap; gap: 5px; }
 .chip-gem-innate { background: rgba(168, 85, 247, 0.15); border-color: rgba(168, 85, 247, 0.4); color: #e9d5ff; }
 .chip-gem-socketed { background: rgba(56, 189, 248, 0.13); border-color: rgba(56, 189, 248, 0.35); color: #bae6fd; }
 .chip-rune { background: rgba(217, 165, 74, 0.12); border-color: rgba(217, 165, 74, 0.35); color: #fde68a; }
+.badge-price-cut {
+  margin-top: 2px; background: rgba(244, 63, 94, 0.15); color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.42); font-size: 10px;
+}

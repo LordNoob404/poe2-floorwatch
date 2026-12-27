@@ -1,5 +1,5 @@
 import { copyText, el, safeHttpUrl } from "./api.js";
-import { toggleDesiredMod } from "./desired_editor.js";
+import { toggleDesiredMod, toggleFocusOnlyMod } from "./desired_editor.js";
 import {
   fmtDealScore, fmtExalt, fmtInt, fmtListingAge, fmtNum,
   fmtPctFraction, fmtSigma, fmtSignedExalt, fmtTopPct,
@@ -69,6 +69,24 @@ export function buildModRow(mod, hit) {
       toggleDesiredMod(hit, mod, desBtn);
     });
     stats.appendChild(desBtn);
+
+    const fList = (wl.config && Array.isArray(wl.config.focus_only_targets)) ? wl.config.focus_only_targets : [];
+    const isFocused = fList.includes(mod.stat_hash);
+    const focusBtn = el("button", "focus-only-btn" + (isFocused ? " active" : ""), isFocused ? "◎ Focused" : "◎ Only");
+    focusBtn.type = "button";
+    focusBtn.setAttribute("aria-pressed", String(isFocused));
+    focusBtn.title = isFocused
+      ? `Remove ${mod.stat_hash} from ◎ Only focus`
+      : `Focus scoring & ML strictly on this stat (multi-select; excludes other default explicit stats while keeping Vaal & runes)`;
+    focusBtn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      toggleFocusOnlyMod(hit, mod, focusBtn);
+    });
+    stats.appendChild(focusBtn);
+    if (fList.length > 0) {
+      if (isFocused) item.classList.add("focused-mod");
+      else if (String(mod.stat_hash).startsWith("explicit.")) item.classList.add("muted-mod");
+    }
   }
   header.appendChild(stats);
   item.appendChild(header);
@@ -248,6 +266,10 @@ export function buildDetailRow(hit) {
   }
   if (typeof hit.net_price_exalt === "number" && Number.isFinite(hit.net_price_exalt)) {
     itemStatsVal.appendChild(el("span", "chip mono", "Net Price: " + fmtExalt(hit.net_price_exalt)));
+  }
+  if (hit.price_drops_count > 0 && typeof hit.price_cut_pct === "number" && hit.price_cut_pct > 0) {
+    const fromTxt = typeof hit.initial_price_exalt === "number" ? ` from ${fmtExalt(hit.initial_price_exalt)}` : "";
+    itemStatsVal.appendChild(el("span", "badge badge-price-cut mono", `Price Cut -${Math.round(hit.price_cut_pct)}%${fromTxt}`));
   }
   if (typeof hit.player_fit_score === "number" && Number.isFinite(hit.player_fit_score)) {
     const fitVal = Math.round(hit.player_fit_score);

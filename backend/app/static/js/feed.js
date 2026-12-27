@@ -254,10 +254,17 @@ export function renderFeed() {
     itemTd.appendChild(itemCell);
     tr.appendChild(itemTd);
 
-    // Listed (raw + ex + optional net after rune value)
+    // Listed (raw + ex + optional net after rune value + price-cut badge)
     const listedTd = el("td", "num");
     listedTd.appendChild(el("div", "listed-raw mono", hit.listed_raw || "—"));
     listedTd.appendChild(el("div", "listed-ex mono", fmtExalt(hit.listed_exalt)));
+    if (hit.price_drops_count > 0 && typeof hit.price_cut_pct === "number" && hit.price_cut_pct > 0) {
+      const cutPct = Math.round(hit.price_cut_pct);
+      const cutBadge = el("span", "badge badge-price-cut mono", `Cut -${cutPct}%`);
+      const fromTxt = typeof hit.initial_price_exalt === "number" ? ` from ${fmtExalt(hit.initial_price_exalt)}` : "";
+      cutBadge.title = `Motivated seller: ${hit.price_drops_count} price drop(s), -${hit.price_cut_pct.toFixed(1)}%${fromTxt}`;
+      listedTd.appendChild(cutBadge);
+    }
     if (
       typeof hit.net_price_exalt === "number" &&
       Number.isFinite(hit.net_price_exalt) &&

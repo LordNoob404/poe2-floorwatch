@@ -8,7 +8,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.db.database import optimize_db
-from app.db.precision_queries import query_alert_precision_scorecard
+from app.db.precision_queries import compute_drift_status_conn, query_alert_precision_scorecard
+from app.db.price_history_repo import fetch_price_cut_summaries_conn
 from app.db.repo_base import _format_raw_price, _parse_json_dict
 from app.features.corruption import is_shared_item_group
 from app.schemas import DriftStatus, FloorAttribution, ModRollSummary, ScoredHit
@@ -225,6 +226,7 @@ class EventsRepoMixin:
         """
         with self._lock, self._tx() as conn:
             rows = conn.execute(query, params).fetchall()
+            price_cuts = fetch_price_cut_summaries_conn(conn, [str(r["listing_id"]) for r in rows])
 
         hits: list[ScoredHit] = []
         seen_cross: set[tuple[str, Any, Any]] = set()
@@ -316,6 +318,9 @@ class EventsRepoMixin:
                         if isinstance(exp.get("floor_attribution"), dict)
                         else None
                     ),
+                    price_drops_count=int(price_cuts.get(str(r["listing_id"]), {}).get("price_drops_count") or 0),
+                    price_cut_pct=price_cuts.get(str(r["listing_id"]), {}).get("total_drop_pct"),
+                    initial_price_exalt=price_cuts.get(str(r["listing_id"]), {}).get("initial_price_exalt"),
                 )
             )
             if len(hits) >= lim:
@@ -328,55 +333,7 @@ class EventsRepoMixin:
         search_id: str,
         window: int = 40,
     ) -> DriftStatus:
-        lim = max(1, int(window))
-        rows = conn.execute(
-            """
-            SELECT listed_exalt, model_floor_exalt, explanation_json
-            FROM live_events
-            WHERE search_id = ?
-              AND listed_exalt IS NOT NULL
-              AND model_floor_exalt IS NOT NULL
-            ORDER BY id DESC
-            LIMIT ?
-            """,
-            (search_id, lim * 3),
-        ).fetchall()
-
-        valid: list[tuple[float, float]] = []
-        for r in rows:
-            exp = _parse_json_dict(r["explanation_json"])
-            if exp.get("fx_status", "ok") != "ok":
-                continue
-            valid.append((float(r["listed_exalt"]), float(r["model_floor_exalt"])))
-            if len(valid) >= lim:
-                break
-
-        sample_count = len(valid)
-        if sample_count < 15:
-            return DriftStatus(sample_count=sample_count, below_p20_rate=None, drifted=False, reason=None)
-
-        rate = sum(1 for listed, floor in valid if listed <= floor) / sample_count
-        if rate > 0.45:
-            return DriftStatus(
-                sample_count=sample_count,
-                below_p20_rate=round(rate, 4),
-                drifted=True,
-                reason=(
-                    f"{rate * 100:.0f}% of recent {sample_count} hits are at/below P20 floor "
-                    "(expected ~20%); market may have dropped."
-                ),
-            )
-        if rate < 0.05:
-            return DriftStatus(
-                sample_count=sample_count,
-                below_p20_rate=round(rate, 4),
-                drifted=True,
-                reason=(
-                    f"Only {rate * 100:.0f}% of recent {sample_count} hits are at/below P20 floor "
-                    "(expected ~20%); market may have risen."
-                ),
-            )
-        return DriftStatus(sample_count=sample_count, below_p20_rate=round(rate, 4), drifted=False, reason=None)
+        return compute_drift_status_conn(conn, search_id, window=window)
 
     def compute_drift_status(self, search_id: str, window: int = 40) -> DriftStatus:
         """Compute rolling live-hit coverage drift against the P20 floor."""

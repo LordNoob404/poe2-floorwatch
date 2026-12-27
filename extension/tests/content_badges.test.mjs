@@ -54,6 +54,17 @@ test("formatBadgeText includes tier discount, score, fit, net rune value, top %,
     listing_age_hours: -3,
   });
   assert.equal(clampedAge, "T0 | 0m");
+
+  const focusHit = formatBadgeText({
+    tier: 3,
+    fx_status: "ok",
+    discount_pct: 0.45,
+    roll_top_pct: 8.2,
+    focus_mode_active: true,
+  });
+  assert.equal(focusHit, "T3 -45% | ◎ Top 8%");
+  const focusTip = formatTooltip({ tier: 3, listed_raw: "10 ex", focus_mode_active: true });
+  assert.ok(focusTip.includes("Focus Mode: active"));
 });
 
 test("formatBadgeText formats FX quarantine badge and stops early", () => {

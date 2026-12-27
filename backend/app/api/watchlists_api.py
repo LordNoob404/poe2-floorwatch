@@ -147,6 +147,8 @@ async def bootstrap_watchlist(req: BootstrapRequest, request: Request) -> Bootst
             result_total=req.result_total,
             window_ids=window_ids,
         )
+    if hasattr(repo, "link_lifecycle_signals"):
+        repo.link_lifecycle_signals(req.search_id, now_iso)
 
     training_listings, active_listings = _load_pool_or_single_listings(
         repo, req.search_id, req.league, primary_group, req.instant_buyout_only
@@ -206,7 +208,7 @@ async def patch_watchlist_config(
     updated = request.app.state.repo.update_watchlist_config(search_id, patch)
     if updated is None:
         raise _watchlist_not_found_exc(search_id)
-    if patch.instant_buyout_only is not None or patch.pool_rare_by_slot is not None:
+    if patch.instant_buyout_only is not None or patch.pool_rare_by_slot is not None or patch.focus_only_targets is not None:
         _get_active_cache(request.app).pop(search_id, None)
     return updated
 
@@ -240,16 +242,19 @@ async def retrain_watchlist(search_id: str, request: Request) -> RetrainResponse
         _call_scorer_train, scorer, search_id, m_key,
         training_listings, wl.config, wl.instant_buyout_only,
     )
-    repo.save_model_snapshot(search_id, diagnostics)
-    repo.update_watchlist_bootstrap_stats(
-        search_id,
-        last_bootstrapped_at=diagnostics.trained_at,
-        listing_count=repo.count_listings(search_id),
-    )
-    _sync_pool_snapshots_and_cache(
-        request.app, repo, search_id, wl.league, wl.item_group, diagnostics, active_listings
-    )
-    await _maybe_generate_suggestions(repo, wl, training_listings, diagnostics)
+    promo = scorer.get_last_promotion(m_key) if hasattr(scorer, "get_last_promotion") else None
+    promoted = promo.promoted if promo is not None else True
+    if promoted:
+        repo.save_model_snapshot(search_id, diagnostics)
+        repo.update_watchlist_bootstrap_stats(
+            search_id,
+            last_bootstrapped_at=diagnostics.trained_at,
+            listing_count=repo.count_listings(search_id),
+        )
+        _sync_pool_snapshots_and_cache(
+            request.app, repo, search_id, wl.league, wl.item_group, diagnostics, active_listings
+        )
+        await _maybe_generate_suggestions(repo, wl, training_listings, diagnostics)
     sse_bus.publish(
         "bootstrap_done",
         BootstrapResponse(
@@ -257,7 +262,6 @@ async def retrain_watchlist(search_id: str, request: Request) -> RetrainResponse
             model_mode=diagnostics.mode, cv_mdape=diagnostics.cv_mdape,
         ).model_dump(),
     )
-    promo = scorer.get_last_promotion(m_key) if hasattr(scorer, "get_last_promotion") else None
     return RetrainResponse(
         search_id=search_id,
         sample_count=diagnostics.sample_count,
@@ -265,7 +269,7 @@ async def retrain_watchlist(search_id: str, request: Request) -> RetrainResponse
         cv_mdape=diagnostics.cv_mdape,
         cv_coverage=diagnostics.cv_coverage,
         cv_skill_score=diagnostics.cv_skill_score,
-        promoted=promo.promoted if promo is not None else True,
+        promoted=promoted,
         promotion_reason=promo.reason if promo is not None else None,
     )
 

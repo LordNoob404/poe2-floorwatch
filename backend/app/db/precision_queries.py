@@ -7,6 +7,9 @@ import statistics
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from app.db.repo_base import _parse_json_dict
+from app.schemas import DriftStatus
+
 from app.db.repo_base import _parse_utc_iso
 
 _FAST_CLEAR_SECONDS = 6 * 3600.0
@@ -175,3 +178,83 @@ def query_alert_precision_scorecard(
         "alerted_summary": alerted_out,
         "note": note,
     }
+
+
+def compute_drift_status_conn(
+    conn: sqlite3.Connection,
+    search_id: str,
+    window: int = 40,
+) -> DriftStatus:
+    """Compute post-retrain live-hit drift without false alarms on discrete floor ties."""
+    lim = max(1, int(window))
+    ms = conn.execute(
+        "SELECT trained_at FROM model_snapshots WHERE search_id = ? ORDER BY id DESC LIMIT 1",
+        (search_id,),
+    ).fetchone()
+    trained_at = str(ms["trained_at"]) if (ms is not None and ms["trained_at"]) else None
+
+    if trained_at:
+        rows = conn.execute(
+            """
+            SELECT listed_exalt, model_floor_exalt, explanation_json
+            FROM live_events
+            WHERE search_id = ?
+              AND received_at > ?
+              AND listed_exalt IS NOT NULL
+              AND model_floor_exalt IS NOT NULL
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (search_id, trained_at, lim * 3),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """
+            SELECT listed_exalt, model_floor_exalt, explanation_json
+            FROM live_events
+            WHERE search_id = ?
+              AND listed_exalt IS NOT NULL
+              AND model_floor_exalt IS NOT NULL
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (search_id, lim * 3),
+        ).fetchall()
+
+    valid: list[tuple[float, float]] = []
+    for r in rows:
+        exp = _parse_json_dict(r["explanation_json"])
+        if exp.get("fx_status", "ok") != "ok":
+            continue
+        valid.append((float(r["listed_exalt"]), float(r["model_floor_exalt"])))
+        if len(valid) >= lim:
+            break
+
+    sample_count = len(valid)
+    if sample_count < 15:
+        return DriftStatus(sample_count=sample_count, below_p20_rate=None, drifted=False, reason=None)
+
+    strictly_below = sum(1 for listed, floor in valid if listed < floor * 0.995) / sample_count
+    at_or_below = sum(1 for listed, floor in valid if listed <= floor * 1.005) / sample_count
+
+    if strictly_below > 0.45:
+        return DriftStatus(
+            sample_count=sample_count,
+            below_p20_rate=round(strictly_below, 4),
+            drifted=True,
+            reason=(
+                f"{strictly_below * 100:.0f}% of recent {sample_count} post-train hits undercut P20 floor "
+                "(expected ~20%); market may have dropped."
+            ),
+        )
+    if at_or_below < 0.05:
+        return DriftStatus(
+            sample_count=sample_count,
+            below_p20_rate=round(at_or_below, 4),
+            drifted=True,
+            reason=(
+                f"Only {at_or_below * 100:.0f}% of recent {sample_count} post-train hits are at/below P20 floor "
+                "(expected ~20%); market may have risen."
+            ),
+        )
+    return DriftStatus(sample_count=sample_count, below_p20_rate=round(strictly_below, 4), drifted=False, reason=None)

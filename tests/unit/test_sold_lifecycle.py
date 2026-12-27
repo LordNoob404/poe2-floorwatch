@@ -428,11 +428,13 @@ def test_sold_api_endpoints_and_cache_invalidation(tmp_path: Path) -> None:
 def test_quantile_model_sold_confidence_weighting_and_repriced_exclusion(tmp_path: Path) -> None:
     assert _sold_weight_mult({"lifecycle_status": "repriced", "sold_confidence": 0.9, "estimated_sold": True}) == pytest.approx(1.0)
     assert _sold_weight_mult({"lifecycle_status": "removed_slow", "sold_confidence": 0.15, "estimated_sold": True}) == pytest.approx(1.0)
+    assert _sold_weight_mult({"lifecycle_status": "removed_fast", "sold_confidence": 0.55, "estimated_sold": True}) == pytest.approx(1.10)
+    assert _sold_weight_mult({"lifecycle_status": "gone_verified", "sold_confidence": 0.98}) == pytest.approx(2.47)
     assert _sold_weight_mult({"lifecycle_status": "gone_verified", "sold_confidence": 0.90}) == pytest.approx(2.35)
     assert _sold_weight_mult({"lifecycle_status": "gone_verified", "sold_confidence": 0.65}) == pytest.approx(1.975)
-    assert _sold_weight_mult({"lifecycle_status": "gone_verified", "sold_confidence": 0.25}) == pytest.approx(1.375)
+    assert _sold_weight_mult({"lifecycle_status": "gone_verified", "sold_confidence": 0.25}) == pytest.approx(1.0)
     assert _sold_weight_mult({"lifecycle_status": "gone_verified", "sold_confidence": 1.2}) == pytest.approx(2.5)
-    assert _sold_weight_mult({"lifecycle_status": "removed_fast", "sold_confidence": None, "estimated_sold": True}) == pytest.approx(2.5)
+    assert _sold_weight_mult({"lifecycle_status": None, "sold_confidence": None, "estimated_sold": True}) == pytest.approx(2.5)
     assert _sold_weight_mult({"lifecycle_status": "active", "sold_confidence": None, "estimated_sold": False}) == pytest.approx(1.0)
 
     now = datetime(2026, 12, 26, 6, 0, 0, tzinfo=timezone.utc)
@@ -469,14 +471,14 @@ def test_quantile_model_sold_confidence_weighting_and_repriced_exclusion(tmp_pat
         elif i == 2:
             row.update({"lifecycle_status": "repriced", "gone_at": _iso(now), "sold_confidence": 0.90, "estimated_sold": True})
         elif i == 3:
-            row.update({"lifecycle_status": "removed_fast", "gone_at": _iso(now), "sold_confidence": None, "estimated_sold": True})
+            row.update({"lifecycle_status": "removed_fast", "gone_at": _iso(now), "sold_confidence": 0.55, "estimated_sold": True})
         listings.append(row)
 
     kept, mults = _filter_clean_rows_with_weights(listings, True, {}, now)
     assert len(kept) == 24  # m2 (repriced with gone_at set) excluded
     assert mults[0] == pytest.approx(2.35)  # m0 gone_verified 0.90
     assert mults[1] == pytest.approx(1.0)   # m1 removed_slow no boost
-    assert mults[2] == pytest.approx(2.5)   # m3 legacy estimated_sold fallback
+    assert mults[2] == pytest.approx(1.10)  # m3 unverified removed_fast de-weighted
 
     _CAPTURED_WEIGHTS.clear()
     with patch("app.ml.quantile_model._make_regressor", side_effect=lambda *a, **kw: _SpyReg()):
@@ -488,4 +490,4 @@ def test_quantile_model_sold_confidence_weighting_and_repriced_exclusion(tmp_pat
     final_w = _CAPTURED_WEIGHTS[-1]
     assert final_w[0] / final_w[3] == pytest.approx(2.35)
     assert final_w[1] / final_w[3] == pytest.approx(1.0)
-    assert final_w[2] / final_w[3] == pytest.approx(2.5)
+    assert final_w[2] / final_w[3] == pytest.approx(1.10)

@@ -180,6 +180,35 @@ def summarize_price_history(history: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def fetch_price_cut_summaries_conn(
+    conn: sqlite3.Connection, listing_ids: list[str]
+) -> dict[str, dict[str, Any]]:
+    """Batch-load price-drop summaries from `listing_price_history` for visible feed IDs."""
+    unique_ids = list(dict.fromkeys(str(lid) for lid in listing_ids if lid))
+    if not unique_ids:
+        return {}
+    by_lid: dict[str, list[dict[str, Any]]] = {}
+    for i in range(0, len(unique_ids), _CHUNK_SIZE):
+        chunk = unique_ids[i : i + _CHUNK_SIZE]
+        ph = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"SELECT listing_id, price_amount, price_currency, price_exalt, observed_at "
+            f"FROM listing_price_history WHERE listing_id IN ({ph}) ORDER BY observed_at ASC, id ASC",
+            chunk,
+        ).fetchall()
+        for r in rows:
+            by_lid.setdefault(str(r["listing_id"]), []).append(dict(r))
+
+    out: dict[str, dict[str, Any]] = {}
+    for lid, hist in by_lid.items():
+        if len(hist) < 2:
+            continue
+        summary = summarize_price_history(hist)
+        if summary["price_drops_count"] > 0:
+            out[lid] = summary
+    return out
+
+
 class PriceHistoryRepoMixin:
     """Repository mixin providing append-only listing price history queries."""
 

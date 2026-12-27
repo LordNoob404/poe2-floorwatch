@@ -68,16 +68,25 @@ async def verify_sold_listings(
     }
     if repriced_price_ids and fx is not None:
         await fx.refresh_if_stale(wl.league)
-        fx_updates: list[tuple[float | None, str, str]] = []
-        for stored in repo.get_listings_for_renorm(search_id):
-            lid = str(stored["listing_id"])
-            if lid not in repriced_price_ids:
-                continue
-            new_px, new_st = fx.normalize(wl.league, stored["price_amount"], stored["price_currency"])
-            if new_st != stored["fx_status"] or _price_differs(stored["price_exalt"], new_px):
-                fx_updates.append((new_px, new_st, lid))
-        if fx_updates:
-            repo.update_listing_fx_prices(search_id, fx_updates)
+        target_sids = [search_id]
+        if is_shared_item_group(wl.item_group) and wl.item_group:
+            for sid in repo.get_sibling_search_ids(wl.league, wl.item_group):
+                if sid not in target_sids:
+                    target_sids.append(sid)
+        any_fx_updated = False
+        for sid in target_sids:
+            fx_updates: list[tuple[float | None, str, str]] = []
+            for stored in repo.get_listings_for_renorm(sid):
+                lid = str(stored["listing_id"])
+                if lid not in repriced_price_ids:
+                    continue
+                new_px, new_st = fx.normalize(wl.league, stored["price_amount"], stored["price_currency"])
+                if new_st != stored["fx_status"] or _price_differs(stored["price_exalt"], new_px):
+                    fx_updates.append((new_px, new_st, lid))
+            if fx_updates:
+                repo.update_listing_fx_prices(sid, fx_updates)
+                any_fx_updated = True
+        if any_fx_updated:
             counts["repriced"] += repo.detect_and_link_repriced(search_id, now_iso)
 
     active_cache = _get_active_cache(request.app)

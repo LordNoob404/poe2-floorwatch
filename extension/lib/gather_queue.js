@@ -1,5 +1,6 @@
-(function (root) {
+(function () {
   "use strict";
+  const root = typeof globalThis !== "undefined" ? globalThis : self;
 
   const STORAGE_KEY = "floorwatch_gather_queue";
   const DEFAULT_ITEM_CAP = 150;
@@ -307,4 +308,4 @@
   const api = { STORAGE_KEY, DEFAULT_ITEM_CAP, MAX_ITEM_CAP, DEFAULT_RUN_CAP, DEFAULT_RECENT_TTL_MS, buildMultiBandSlices, hasActivePenalty, createGatherQueue };
   root.FloorWatchGatherQueue = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
-})(typeof globalThis !== "undefined" ? globalThis : self);
+})();

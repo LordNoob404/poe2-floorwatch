@@ -236,6 +236,7 @@ def _candidate_to_vector(
 def compute_feature_schema_and_weights(
     clean_rows: list[tuple[dict[str, Any], float, float, str, list[str], bool, str | None]],
     polarities: dict[str, str],
+    focus_only_targets: set[str] | frozenset[str] | None = None,
 ) -> dict[str, Any]:
     """Build design matrix `X`, sample weights, hierarchical baselines, and safe `monotonic_cst`."""
     n_samples = len(clean_rows)
@@ -269,6 +270,12 @@ def compute_feature_schema_and_weights(
         if account_name:
             seller_bucket_counts[(bkey, account_name)] += 1
 
+    if focus_only_targets and any(t in stat_hash_counts for t in focus_only_targets):
+        # Drop unselected default explicit.* stats while keeping Vaal enchants/implicits/runes.
+        stat_hash_counts = Counter({
+            h: cnt for h, cnt in stat_hash_counts.items()
+            if (not h.startswith("explicit.")) or (h in focus_only_targets)
+        })
     if rare_count >= max(1, n_samples // 2) and len(stat_hash_counts) > 12:
         min_rare_support = max(3, int(0.05 * n_samples))
         pruned = sorted(h for h, cnt in stat_hash_counts.items() if cnt >= min_rare_support)

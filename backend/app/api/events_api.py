@@ -210,6 +210,8 @@ async def live_hit(search_id: str, req: LiveHitRequest, request: Request) -> Liv
 
     if extracted_items:
         repo.upsert_listings(search_id, listing_rows)
+        if hasattr(repo, "link_lifecycle_signals"):
+            repo.link_lifecycle_signals(search_id, now_iso)
         repo.save_live_events(event_records)
         repo.update_watchlist_listing_count(search_id, repo.count_listings(search_id))
 
@@ -282,6 +284,8 @@ async def passive_ingest(req: PassiveIngestRequest, request: Request) -> Passive
 
     group_rows = [r for r in harvested_rows if r["item_group"] == primary_group]
     ingested = repo.upsert_listings(req.search_id, group_rows)
+    if hasattr(repo, "link_lifecycle_signals"):
+        repo.link_lifecycle_signals(req.search_id, now_iso)
     repo.update_watchlist_listing_count(req.search_id, repo.count_listings(req.search_id))
 
     active_cache = _get_active_cache(request.app)

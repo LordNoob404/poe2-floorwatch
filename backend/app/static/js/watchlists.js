@@ -74,7 +74,11 @@ export async function retrainWatchlist(searchId, btn) {
     const mdapeText = typeof res.cv_mdape === "number" && Number.isFinite(res.cv_mdape)
       ? `, MdAPE ${fmtPctFraction(res.cv_mdape)}`
       : "";
-    showToast(`Retrained ${searchId}: ${res.model_mode} (${res.sample_count} samples${mdapeText})`, "ok");
+    if (res.promoted === false) {
+      showToast(`Kept stronger champion model (${res.promotion_reason || "challenger regressed"})`, "warn");
+    } else {
+      showToast(`Retrained ${searchId}: ${res.model_mode} (${res.sample_count} samples${mdapeText})`, "ok");
+    }
     await loadWatchlists();
   } catch (err) {
     showToast("Re-train failed: " + err.message, "err");

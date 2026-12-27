@@ -239,64 +239,48 @@ class WatchlistsRepoMixin:
     ) -> WatchlistSummary | None:
         with self._lock, self._tx() as conn:
             existing = conn.execute(
-                "SELECT label, instant_buyout_only, config_json FROM watchlists WHERE search_id = ?",
+                "SELECT label, league, item_group, instant_buyout_only, config_json FROM watchlists WHERE search_id = ?",
                 (search_id,),
             ).fetchone()
             if existing is None:
                 return None
 
             config = WatchlistConfig.model_validate(_parse_json_dict(existing["config_json"]))
-            if patch.tiers is not None:
-                config.tiers = patch.tiers
+            for field_name in (
+                "tiers", "min_savings_exalt", "alert_on_passive", "min_snr_sigma", "alert_gate_mode",
+                "focus_mode", "min_confidence_score", "min_fit_score", "min_exalt_per_10k_gold",
+            ):
+                val = getattr(patch, field_name)
+                if val is not None:
+                    setattr(config, field_name, val)
             if patch.polarity_overrides is not None:
                 config.polarity_overrides = dict(patch.polarity_overrides)
-            if patch.min_savings_exalt is not None:
-                config.min_savings_exalt = patch.min_savings_exalt
-            if patch.alert_on_passive is not None:
-                config.alert_on_passive = patch.alert_on_passive
-            if patch.min_snr_sigma is not None:
-                config.min_snr_sigma = patch.min_snr_sigma
-            if patch.muted is not None:
-                config.muted = bool(patch.muted)
-            if patch.alert_cooldown_sec is not None:
-                config.alert_cooldown_sec = max(0, int(patch.alert_cooldown_sec))
             if patch.desired_prefs is not None:
                 config.desired_prefs = list(patch.desired_prefs)
-            if patch.alert_gate_mode is not None:
-                config.alert_gate_mode = patch.alert_gate_mode
-            if patch.min_fit_score is not None:
-                config.min_fit_score = float(patch.min_fit_score)
-            if patch.focus_training_on_desired is not None:
-                config.focus_training_on_desired = bool(patch.focus_training_on_desired)
-            if patch.focus_mode is not None:
-                config.focus_mode = patch.focus_mode
-            if patch.min_confidence_score is not None:
-                config.min_confidence_score = float(patch.min_confidence_score)
-            if patch.use_net_rune_price is not None:
-                config.use_net_rune_price = bool(patch.use_net_rune_price)
-            if patch.pool_rare_by_slot is not None:
-                config.pool_rare_by_slot = bool(patch.pool_rare_by_slot)
-            if patch.min_exalt_per_10k_gold is not None:
-                config.min_exalt_per_10k_gold = float(patch.min_exalt_per_10k_gold)
+            if patch.focus_only_targets is not None:
+                config.focus_only_targets = list(dict.fromkeys(str(t).strip() for t in patch.focus_only_targets if str(t).strip()))
+            if patch.alert_cooldown_sec is not None:
+                config.alert_cooldown_sec = max(0, int(patch.alert_cooldown_sec))
+            for bool_field in ("muted", "focus_training_on_desired", "use_net_rune_price", "pool_rare_by_slot"):
+                bval = getattr(patch, bool_field)
+                if bval is not None:
+                    setattr(config, bool_field, bool(bval))
 
             new_label = patch.label if patch.label is not None else existing["label"]
-            new_buyout = (
-                1
-                if (
-                    patch.instant_buyout_only
-                    if patch.instant_buyout_only is not None
-                    else bool(existing["instant_buyout_only"])
-                )
-                else 0
-            )
+            new_buyout = 1 if (patch.instant_buyout_only if patch.instant_buyout_only is not None else bool(existing["instant_buyout_only"])) else 0
             conn.execute(
-                """
-                UPDATE watchlists
-                SET label = ?, instant_buyout_only = ?, config_json = ?
-                WHERE search_id = ?
-                """,
+                "UPDATE watchlists SET label = ?, instant_buyout_only = ?, config_json = ? WHERE search_id = ?",
                 (new_label, new_buyout, config.model_dump_json(), search_id),
             )
+            if patch.focus_only_targets is not None and is_shared_item_group(existing["item_group"]):
+                sibs = conn.execute(
+                    "SELECT search_id, config_json FROM watchlists WHERE LOWER(league) = LOWER(?) AND item_group = ? AND search_id != ?",
+                    (existing["league"], existing["item_group"], search_id),
+                ).fetchall()
+                for sib in sibs:
+                    scfg = WatchlistConfig.model_validate(_parse_json_dict(sib["config_json"]))
+                    scfg.focus_only_targets = list(config.focus_only_targets)
+                    conn.execute("UPDATE watchlists SET config_json = ? WHERE search_id = ?", (scfg.model_dump_json(), sib["search_id"]))
             if patch.pool_rare_by_slot is not None:
                 sync_rare_slot_group_conn(conn, search_id, bool(patch.pool_rare_by_slot))
             row = conn.execute(f"{_WATCHLIST_SELECT} WHERE w.search_id = ?", (search_id,)).fetchone()

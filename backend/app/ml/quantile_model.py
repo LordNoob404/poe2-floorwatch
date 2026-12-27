@@ -54,13 +54,18 @@ def _pinball_loss(y_true: np.ndarray, y_pred: np.ndarray, quantile: float = 0.20
 
 
 def _sold_weight_mult(row: dict[str, Any]) -> float:
-    """Compute proportional realized-sale sample-weight multiplier."""
+    """Compute realized-sale sample-weight multiplier (strong boost only for verified sales)."""
     status = row.get("lifecycle_status")
     if status in ("repriced", "removed_slow"):
         return 1.0
+    if status == "removed_fast":
+        return 1.10
     conf = row.get("sold_confidence")
     if isinstance(conf, (int, float)) and not isinstance(conf, bool) and math.isfinite(float(conf)):
-        return min(2.5, 1.0 + 1.5 * max(0.0, float(conf)))
+        c = max(0.0, float(conf))
+        if status == "gone_verified" and c < 0.55:
+            return 1.0
+        return min(2.5, 1.0 + 1.5 * c)
     return 2.5 if row.get("estimated_sold") else 1.0
 
 
@@ -198,6 +203,7 @@ def train_quantile_model(
     focus_training_on_desired: bool = False,
     use_net_rune_price: bool = False,
     write_artifact: bool = True,
+    focus_only_targets: list[str] | set[str] | frozenset[str] | None = None,
 ) -> tuple[ModelDiagnostics, dict[str, Any] | None]:
     """Train bucket-centered monotonic dual-quantile (q=0.20 & q=0.50) models and persist pickle bundle."""
     trained_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -215,7 +221,8 @@ def train_quantile_model(
     if variant_hashes:
         clean_rows = attach_variant_to_rows(clean_rows, variant_hashes)
 
-    prep = compute_feature_schema_and_weights(clean_rows, polarities)
+    focus_set = frozenset(str(t).strip() for t in (focus_only_targets or ()) if str(t).strip())
+    prep = compute_feature_schema_and_weights(clean_rows, polarities, focus_only_targets=focus_set or None)
     X, prices, y = prep["X"], prep["prices"], prep["y"]
     focus_mults = _desired_focus_mults(clean_rows, desired_prefs, focus_training_on_desired)
     sample_weights = prep["sample_weights"] * np.asarray(sold_mults, dtype=np.float64) * focus_mults
@@ -307,11 +314,13 @@ def train_quantile_model(
             "model_family": model_family, "ladder_pinball": ladder_pinball,
             "buckets": buckets, "negative_mod_warnings": neg_warnings, "top_drivers": top_drivers,
             "variant_hashes": variant_hashes, "variant_labels": variant_labels, "pool_m_sigma": pool_m_sigma,
+            "focus_only_targets": sorted(focus_set),
         },
     }
     bundle: dict[str, Any] = {
         "search_id": search_id, "use_gbdt": use_gbdt, "model_family": model_family,
         "ladder_pinball": ladder_pinball, "qrf_model": qrf_model, "linear_qr_model": linear_qr_model,
+        "focus_only_targets": sorted(focus_set),
         "model": final_q20, "model_q20": final_q20, "model_q50": final_q50,
         "variant_hashes": variant_hashes, "variant_labels": variant_labels, "pool_m_sigma": pool_m_sigma,
         "global_q20": global_q20, "global_q50": global_q50,

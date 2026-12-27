@@ -7,12 +7,9 @@ from typing import Any
 
 from app.db.price_history_repo import fetch_existing_prices_conn, record_price_changes_conn
 from app.db.repo_base import (
-    _parse_json_dict,
-    _parse_utc_iso,
-    _row_to_listing_dict,
-    _serialize_json_field,
-    _utc_now_iso,
+    _parse_json_dict, _parse_utc_iso, _row_to_listing_dict, _serialize_json_field, _utc_now_iso,
 )
+from app.db.sold_signals import detect_and_link_repriced_conn
 from app.features.corruption import compute_item_group
 
 _LISTING_COLS_BASE = (
@@ -172,6 +169,7 @@ class ListingsRepoMixin:
                     "WHERE search_id = ? AND listing_id = ? AND lifecycle_status NOT IN ('gone_verified', 'repriced')",
                     updates,
                 )
+                detect_and_link_repriced_conn(conn, search_id, gone_at)
         return len(updates), estimated_sold_count
 
     def _query_training(

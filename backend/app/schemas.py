@@ -68,6 +68,7 @@ class WatchlistConfig(BaseModel):
     min_fit_score: float = 0.0
     focus_training_on_desired: bool = False
     focus_mode: Literal["normal", "only_desired"] = "normal"
+    focus_only_targets: list[str] = Field(default_factory=list)
     min_confidence_score: float = Field(default=0.0, ge=0.0, le=100.0)
     use_net_rune_price: bool = False
     pool_rare_by_slot: bool = False
@@ -187,6 +188,9 @@ class ScoredHit(BaseModel):
     confidence_reasons: list[str] = Field(default_factory=list)
     focus_mode_active: bool = False
     floor_attribution: FloorAttribution | None = None
+    price_drops_count: int = 0
+    price_cut_pct: float | None = None
+    initial_price_exalt: float | None = None
 
 
 class ModelDiagnostics(BaseModel):
@@ -316,6 +320,7 @@ class WatchlistConfigPatch(BaseModel):
     min_fit_score: float | None = None
     focus_training_on_desired: bool | None = None
     focus_mode: Literal["normal", "only_desired"] | None = None
+    focus_only_targets: list[str] | None = None
     min_confidence_score: float | None = Field(default=None, ge=0.0, le=100.0)
     use_net_rune_price: bool | None = None
     pool_rare_by_slot: bool | None = None

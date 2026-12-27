@@ -105,7 +105,9 @@ function buildHeader(wl, cfg, deps) {
   const sub = el("div", "wl-sub");
   sub.appendChild(el("span", "", wl.league || "—"));
   if (wl.instant_buyout_only) sub.appendChild(el("span", "badge badge-neutral", "instant buyout"));
-  if (cfg.focus_mode === "only_desired") sub.appendChild(el("span", "badge badge-dual", "Focus Mode"));
+  const fOnlyCnt = Array.isArray(cfg.focus_only_targets) ? cfg.focus_only_targets.length : 0;
+  if (fOnlyCnt > 0) sub.appendChild(el("span", "badge badge-dual", `◎ Focus (${fOnlyCnt})`));
+  else if (cfg.focus_mode === "only_desired") sub.appendChild(el("span", "badge badge-dual", "Focus Mode"));
   if (cfg.muted) sub.appendChild(el("span", "badge badge-warn", "muted"));
   sub.appendChild(makeBtn("Copy ID", "wl-copy-btn", () => copyText(wl.search_id, "search_id"), "Copy search_id: " + (wl.search_id || "")));
   const safeUrl = safeHttpUrl(wl.search_url);

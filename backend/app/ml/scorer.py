@@ -64,6 +64,18 @@ def _resolve_socketed_value(
     return fallback
 
 
+def _effective_focus_targets(config: WatchlistConfig) -> frozenset[str] | None:
+    if config.focus_only_targets:
+        cleaned = frozenset(str(t).strip() for t in config.focus_only_targets if str(t).strip())
+        if cleaned:
+            return cleaned
+    if config.focus_mode == "only_desired" and config.desired_prefs:
+        cleaned = frozenset(p.target for p in config.desired_prefs if p.target)
+        if cleaned:
+            return cleaned
+    return None
+
+
 class FloorScorer:
     """Scores PoE2 listings via conservative consensus of Pareto and quantile clearing floors."""
 
@@ -126,6 +138,7 @@ class FloorScorer:
             focus_training_on_desired=config.focus_training_on_desired,
             use_net_rune_price=config.use_net_rune_price,
             write_artifact=False,
+            focus_only_targets=_effective_focus_targets(config),
         )
         if bundle is not None:
             cand_diag = {
@@ -192,11 +205,7 @@ class FloorScorer:
             "desired_roll_top_pct": desired_top_pct,
             "meets_desired_mins": meets_mins,
         }
-        focus_targets = (
-            frozenset(p.target for p in config.desired_prefs if p.target)
-            if (config.focus_mode == "only_desired" and config.desired_prefs)
-            else None
-        )
+        focus_targets = _effective_focus_targets(config)
         focus_mode_active = bool(focus_targets)
         bucket_key = make_bucket_key(
             extracted.granted_skill_level,

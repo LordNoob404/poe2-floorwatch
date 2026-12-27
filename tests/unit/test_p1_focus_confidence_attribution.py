@@ -209,3 +209,53 @@ def test_floor_attribution_and_repo_persistence_roundtrip(tmp_path: Path) -> Non
     assert ev.floor_attribution is not None
     assert ev.floor_attribution.bucket_base_exalt == pytest.approx(hit.floor_attribution.bucket_base_exalt)
     repo.close()
+
+
+def test_focus_only_targets_drops_default_explicit_mods_keeps_vaal_and_runes_and_syncs_siblings(tmp_path: Path) -> None:
+    ENCHANT_STAT = "enchant.stat_2974417149"
+    rows: list[dict[str, Any]] = []
+    for i in range(45):
+        sp = float(8 + (i % 5))
+        es = float(50 + (i % 21))
+        has_enc = (i % 4 == 0)
+        px = 10.0 + (sp - 8.0) * 60.0 + (45.0 if has_enc else 0.0)
+        ext, row = _make_item(f"fo_{i}", spell_dmg=sp, es=es, corrupted=has_enc, price_exalt=px)
+        feats = dict(row["features"])
+        feats["socketed_rune_count"] = 1 if (i % 3 == 0) else 0
+        feats["socketed_value_exalt"] = 25.0 if (i % 3 == 0) else 0.0
+        if has_enc:
+            feats["enchant_hashes"] = [ENCHANT_STAT]
+            feats["mod_values"] = {**feats["mod_values"], ENCHANT_STAT: 22.0}
+        row["features"] = feats
+        rows.append(row)
+
+    scorer = FloorScorer(models_dir=tmp_path / "models")
+    # Single selected stat: drop ES & Light Radius, keep SPELL_STAT + Vaal enchant + runes!
+    cfg1 = WatchlistConfig(focus_only_targets=[SPELL_STAT])
+    diag1 = scorer.train("s_fo1", rows, cfg1)
+    assert diag1.mode == "dual"
+    b1 = scorer._get_bundle("s_fo1")
+    assert b1 is not None
+    assert SPELL_STAT in b1["stat_hashes"]
+    assert ENCHANT_STAT in b1["stat_hashes"]  # Vaal enchant preserved!
+    assert ES_STAT not in b1["stat_hashes"]    # Unselected default explicit dropped!
+    assert LIGHT_STAT not in b1["stat_hashes"] # Unselected default explicit dropped!
+    assert "socketed_rune_count" in b1["extra_feature_keys"]
+    assert "socketed_value_exalt" in b1["extra_feature_keys"]
+
+    # Multi-select: keep both SPELL_STAT and ES_STAT, drop only LIGHT_STAT.
+    cfg2 = WatchlistConfig(focus_only_targets=[SPELL_STAT, ES_STAT])
+    scorer.train("s_fo2", rows, cfg2)
+    b2 = scorer._get_bundle("s_fo2")
+    assert b2 is not None
+    assert SPELL_STAT in b2["stat_hashes"] and ES_STAT in b2["stat_hashes"]
+    assert LIGHT_STAT not in b2["stat_hashes"]
+
+    # Sibling pool sync: patching focus_only_targets on one search updates sibling unique searches.
+    repo = Repository(tmp_path / "sync.db")
+    repo.upsert_watchlist("w1", "TL Main", "Conquerors", "https://pathofexile2.com/trade/search/poe2/Conquerors/w1", item_name="Threaded Light", item_group="unique:threaded light")
+    repo.upsert_watchlist("w2", "TL Live", "Conquerors", "https://pathofexile2.com/trade/search/poe2/Conquerors/w2/live", item_name="Threaded Light", item_group="unique:threaded light")
+    repo.update_watchlist_config("w1", WatchlistConfigPatch(focus_only_targets=[SPELL_STAT]))
+    w2 = repo.get_watchlist("w2")
+    assert w2 is not None and w2.config.focus_only_targets == [SPELL_STAT]
+    repo.close()

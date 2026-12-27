@@ -69,7 +69,9 @@
     }
     if (typeof hit.roll_top_pct === "number" && Number.isFinite(hit.roll_top_pct)) {
       const rollLabel = hit.roll_top_pct < 1 ? hit.roll_top_pct.toFixed(1) : Math.round(hit.roll_top_pct);
-      parts.push(`Top ${rollLabel}%`);
+      parts.push(`${hit.focus_mode_active ? "◎ " : ""}Top ${rollLabel}%`);
+    } else if (hit.focus_mode_active) {
+      parts.push("◎ Focus");
     }
     if (typeof hit.listing_age_hours === "number" && Number.isFinite(hit.listing_age_hours)) {
       const h = Math.max(0, hit.listing_age_hours);
@@ -122,6 +124,9 @@
     }
     if (typeof hit.meets_desired_mins === "boolean") {
       lines.push(`Meets Desired Mins: ${hit.meets_desired_mins ? "yes" : "no"}`);
+    }
+    if (hit.focus_mode_active) {
+      lines.push("Focus Mode: active (selected stat(s) + Vaal/runes only)");
     }
     if (typeof hit.socketed_value_exalt === "number" && Number.isFinite(hit.socketed_value_exalt) && hit.socketed_value_exalt > 0) {
       lines.push(`Socketed Rune Value: ${formatNumber(hit.socketed_value_exalt)} ex`);

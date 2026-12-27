@@ -49,6 +49,40 @@ function makeCheckbox(text, checked, tooltip, onChange) {
   return label;
 }
 
+export async function toggleFocusOnlyMod(hit, mod, btn) {
+  if (!hit || !mod || !mod.stat_hash) return;
+  const wl = state.watchlistById.get(hit.search_id);
+  if (!wl) return;
+  const cfg = wl.config || {};
+  const existing = Array.isArray(cfg.focus_only_targets) ? cfg.focus_only_targets : [];
+  const has = existing.includes(mod.stat_hash);
+  const nextTargets = has ? existing.filter((t) => t !== mod.stat_hash) : existing.concat([mod.stat_hash]);
+  if (btn) btn.disabled = true;
+  try {
+    const updated = await patchConfig(hit.search_id, { focus_only_targets: nextTargets });
+    updateWatchlistState(updated);
+    if (updated.item_group && (String(updated.item_group).startsWith("unique:") || String(updated.item_group).startsWith("rare_slot:"))) {
+      state.watchlists.forEach((sib) => {
+        if (sib && sib.search_id !== updated.search_id && sib.item_group === updated.item_group && sib.league === updated.league) {
+          sib.config = Object.assign({}, sib.config || {}, { focus_only_targets: nextTargets.slice() });
+        }
+      });
+    }
+    renderWatchlists();
+    renderFeed();
+    const name = mod.label || mod.stat_hash;
+    showToast(
+      !has
+        ? `◎ Focused on "${name}" (other default mods excluded; Vaal & runes kept) — click Re-Train to rebuild ML model`
+        : `Removed "${name}" from ◎ Only focus`,
+      "ok"
+    );
+  } catch (err) {
+    showToast("Failed to update focused stat: " + err.message, "err");
+    if (btn) btn.disabled = false;
+  }
+}
+
 export async function toggleDesiredMod(hit, mod, btn) {
   if (!hit || !mod || !mod.stat_hash) return;
   const wl = state.watchlistById.get(hit.search_id);
@@ -152,6 +186,29 @@ export function buildDesiredEditor(wl, onUpdated) {
     );
   }
   box.appendChild(checkRow);
+
+  const focusTargets = Array.isArray(cfg.focus_only_targets) ? cfg.focus_only_targets : [];
+  if (focusTargets.length > 0) {
+    const fWrap = el("div", "desired-chips");
+    fWrap.style.marginTop = "6px";
+    const fTitle = el("span", "badge badge-dual mono", `◎ Only (${focusTargets.length})`);
+    fTitle.title = "Unselected default explicit.* stats are excluded from ML training, Pareto, and Roll %; Vaal enchants, corruption, and runes stay active.";
+    fWrap.appendChild(fTitle);
+    focusTargets.forEach((hash) => {
+      const chip = el("span", "desired-chip");
+      const matchedPref = prefs.find((p) => p && p.target === hash);
+      const lblText = (matchedPref && matchedPref.label) || hash;
+      chip.appendChild(el("span", "desired-chip-label mono", lblText));
+      const rm = el("button", "desired-chip-remove", "×");
+      rm.type = "button"; rm.title = `Remove ${lblText} from ◎ Only focus`;
+      rm.addEventListener("click", () =>
+        applyPatch({ focus_only_targets: focusTargets.filter((t) => t !== hash) }, rm, `Removed "${lblText}" from ◎ Only focus`)
+      );
+      chip.appendChild(rm);
+      fWrap.appendChild(chip);
+    });
+    box.appendChild(fWrap);
+  }
 
   if (prefs.length === 0) {
     box.appendChild(el("div", "desired-empty", "No desired mods pinned — click ★ Desire on any hit mod row."));
