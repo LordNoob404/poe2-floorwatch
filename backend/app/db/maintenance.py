@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.features.corruption import pool_model_key
+from app.features.corruption import MULTI_BASE_UNIQUES, compute_item_group, pool_model_key
 from app.ml.hierarchy import model_artifact_path
 
 logger = logging.getLogger(__name__)
@@ -154,3 +156,66 @@ def gc_orphan_model_artifacts(conn: sqlite3.Connection, models_dir: Path | str) 
         except OSError as exc:
             logger.warning("Failed to remove orphan artifact %s: %s", pkl, exc)
     return removed
+
+
+def migrate_multi_base_unique_groups(conn: sqlite3.Connection) -> dict[str, int]:
+    """Idempotently split legacy collapsed MULTI_BASE_UNIQUES rows by baseType."""
+    legacy_groups = [f"unique:{name}" for name in sorted(MULTI_BASE_UNIQUES)]
+    if not legacy_groups:
+        return {"listings": 0, "watchlists": 0, "events": 0, "priors_removed": 0}
+    ph = ",".join("?" for _ in legacy_groups)
+
+    lrows = conn.execute(
+        f"SELECT search_id, listing_id, item_name, features_json FROM listings WHERE item_group IN ({ph})",
+        legacy_groups,
+    ).fetchall()
+    listing_updates: list[tuple[str, str, str, str]] = []
+    search_votes: dict[str, Counter[tuple[str, str]]] = {}
+    for r in lrows:
+        try:
+            feats = json.loads(r["features_json"] or "{}") if isinstance(r["features_json"], str) else {}
+        except (TypeError, ValueError):
+            feats = {}
+        bt = feats.get("base_type")
+        new_ig, new_name = compute_item_group(
+            feats.get("item_name") or r["item_name"], bt, feats.get("rarity") or "unique",
+            bool(feats.get("identified", True)), str(r["search_id"]),
+        )
+        if "|" in new_ig:
+            listing_updates.append((new_ig, new_name, str(r["search_id"]), str(r["listing_id"])))
+            search_votes.setdefault(str(r["search_id"]), Counter())[(new_ig, new_name)] += 1
+
+    if listing_updates:
+        conn.executemany(
+            "UPDATE listings SET item_group = ?, item_name = ? WHERE search_id = ? AND listing_id = ?",
+            listing_updates,
+        )
+
+    wl_updates: list[tuple[str, str, str]] = []
+    ev_updates: list[tuple[str, str]] = []
+    wrows = conn.execute(
+        f"SELECT search_id FROM watchlists WHERE item_group IN ({ph})", legacy_groups
+    ).fetchall()
+    for wr in wrows:
+        sid = str(wr["search_id"])
+        votes = search_votes.get(sid)
+        if votes:
+            (new_ig, new_name), _ = votes.most_common(1)[0]
+            wl_updates.append((new_ig, new_name, sid))
+            ev_updates.append((new_name, sid))
+    if wl_updates:
+        conn.executemany(
+            "UPDATE watchlists SET item_group = ?, item_name = ? WHERE search_id = ?", wl_updates
+        )
+        conn.executemany("UPDATE live_events SET item_name = ? WHERE search_id = ?", ev_updates)
+
+    m_keys = sorted(MULTI_BASE_UNIQUES)
+    mph = ",".join("?" for _ in m_keys)
+    cur = conn.execute(f"DELETE FROM market_priors WHERE LOWER(item_key) IN ({mph})", m_keys)
+    priors_removed = int(cur.rowcount) if cur.rowcount is not None and cur.rowcount >= 0 else 0
+    return {
+        "listings": len(listing_updates),
+        "watchlists": len(wl_updates),
+        "events": len(ev_updates),
+        "priors_removed": priors_removed,
+    }

@@ -3,20 +3,72 @@
 from __future__ import annotations
 
 import math
+import re
 from typing import Mapping
 
 from app.features.direct_url import build_broad_seller_url, build_direct_trade_url
 from app.features.rare_slots import classify_item_slot, is_rare_slot_group
 
+_RUNE_PREFIX_RE = re.compile(r"^(?:runemastered|runeforged)\s+", re.IGNORECASE)
+_PAREN_BASE_RE = re.compile(r"^(.+?)\s*\(([^()]+)\)\s*$")
+
+# PoE2 uniques that share an identical name across genuinely distinct base types/effects.
+MULTI_BASE_UNIQUES: frozenset[str] = frozenset({
+    "grand spectrum",
+    "pragmatism",
+    "rathpith globe",
+    "the prisoner's manacles",
+    "voll's protector",
+})
+
 __all__ = [
+    "MULTI_BASE_UNIQUES",
     "build_broad_seller_url",
     "build_direct_trade_url",
     "classify_corrupted_rolls",
     "compute_item_group",
     "effective_vaal_bounds",
     "is_shared_item_group",
+    "normalize_unique_base",
+    "parse_unique_variant_key",
     "pool_model_key",
 ]
+
+
+def normalize_unique_base(base_type: str | None) -> str:
+    """Normalize a unique's baseType while collapsing Runemastered/Runeforged upgrades."""
+    raw = str(base_type or "").strip()
+    if not raw:
+        return ""
+    return _RUNE_PREFIX_RE.sub("", raw).strip()
+
+
+def parse_unique_variant_key(
+    item_name: str | None,
+    item_group: str | None = None,
+    base_type: str | None = None,
+) -> tuple[str, str | None]:
+    """Extract `(canonical_name_lower, norm_base_lower | None)` from name/group/base."""
+    ig = str(item_group or "").strip().lower()
+    if ig.startswith("unique:") and "|" in ig[7:]:
+        nm, bt = ig[7:].split("|", 1)
+        nm_c, bt_c = nm.strip(), normalize_unique_base(bt).lower()
+        if nm_c and bt_c:
+            return nm_c, bt_c
+
+    raw_name = str(item_name or "").strip()
+    m = _PAREN_BASE_RE.match(raw_name)
+    if m:
+        nm_c = m.group(1).strip().lower()
+        bt_c = normalize_unique_base(m.group(2)).lower()
+        if nm_c and bt_c and (nm_c in MULTI_BASE_UNIQUES or ig.startswith("unique:")):
+            return nm_c, bt_c
+
+    nm_low = raw_name.lower()
+    bt_norm = normalize_unique_base(base_type).lower()
+    if nm_low and bt_norm:
+        return nm_low, bt_norm
+    return nm_low, None
 
 
 def classify_corrupted_rolls(
@@ -110,7 +162,11 @@ def compute_item_group(
     if "unique" in rarity_low:
         cleaned_name = (item_name or "").strip()
         if identified and cleaned_name:
-            return (f"unique:{cleaned_name.lower()}", cleaned_name)
+            name_low = cleaned_name.lower()
+            norm_bt = normalize_unique_base(base_type)
+            if name_low in MULTI_BASE_UNIQUES and norm_bt:
+                return (f"unique:{name_low}|{norm_bt.lower()}", f"{cleaned_name} ({norm_bt})")
+            return (f"unique:{name_low}", cleaned_name)
         bt = (base_type or cleaned_name or "unknown").strip()
         return (f"unid:{bt.lower()}", f"Unidentified {bt}")
 

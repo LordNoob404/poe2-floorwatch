@@ -195,7 +195,9 @@ async def list_watchlists(request: Request) -> list[WatchlistSummary]:
                 continue
             ref_p20 = pick_clean_bucket_reference_p20(wl.buckets)
             try:
-                wl.market_prior = market.get_item_prior(wl.league, wl.item_name, reference_p50_exalt=ref_p20)
+                wl.market_prior = market.get_item_prior(
+                    wl.league, wl.item_name, reference_p50_exalt=ref_p20, item_group=wl.item_group
+                )
             except Exception:  # noqa: BLE001 - best-effort enrichment
                 logger.debug("Market prior lookup skipped for %s", wl.search_id)
     return summaries

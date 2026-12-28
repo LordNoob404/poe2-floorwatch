@@ -304,7 +304,9 @@ class FloorScorer:
             else (pareto_floor if pareto_floor is not None else model_floor)
         )
         if mode == "pareto_only" and self.prior_lookup is not None and effective_floor is not None and len(active_listings) < 15 and not extracted.corrupted:
-            prior_ex = resolve_market_prior_exalt(self.prior_lookup, rv_league, extracted.item_name)
+            prior_ex = resolve_market_prior_exalt(
+                self.prior_lookup, rv_league, extracted.item_name, base_type=extracted.base_type
+            )
             effective_floor, _ = apply_cold_start_prior(
                 effective_floor, mode=mode, n_active=len(active_listings), prior_exalt=prior_ex
             )

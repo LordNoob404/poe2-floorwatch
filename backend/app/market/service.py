@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from app.features.corruption import MULTI_BASE_UNIQUES, parse_unique_variant_key
 from app.market.ggg_static import GGGStaticCache
 from app.market.http_cache import DEFAULT_HEADERS, DEFAULT_TIMEOUT
 from app.market.ninja_items import fetch_ninja_exchange_priors, fetch_ninja_unique_priors
@@ -111,19 +112,38 @@ class MarketService:
                     name = (wl.item_name or "").strip()
                     if wl.league.strip().lower() != league.strip().lower() or not name or not str(wl.item_group or "").startswith("unique:"):
                         continue
-                    key = name.lower()
+                    nm_low, bt_low = parse_unique_variant_key(name, item_group=wl.item_group)
+                    key = f"{nm_low}|{bt_low}" if bt_low else nm_low
                     if key not in seen:
                         seen.add(key)
-                        await self.refresh_item_prior(league, name, "", force=force, client=client)
+                        await self.refresh_item_prior(league, name, bt_low or "", force=force, client=client)
             except Exception as exc:  # noqa: BLE001 - best-effort refresh
                 logger.warning("Active watchlist scout refresh skipped for %s: %s", league, exc)
 
         self.rune_valuer.invalidate(league)
         return self.get_status(league)
 
-    def get_item_prior(self, league: str, item_name: str, reference_p50_exalt: float | None = None) -> MarketPriorSummary | None:
-        item_key = str(item_name or "").strip().lower()
-        return _merge_prior_rows(item_key, self.repo.get_market_priors(league, item_key=item_key), reference_p50_exalt) if item_key else None
+    def get_item_prior(
+        self,
+        league: str,
+        item_name: str,
+        reference_p50_exalt: float | None = None,
+        *,
+        base_type: str = "",
+        item_group: str | None = None,
+    ) -> MarketPriorSummary | None:
+        raw_key = str(item_name or "").strip().lower()
+        if not raw_key:
+            return None
+        nm_low, bt_low = parse_unique_variant_key(item_name, item_group=item_group, base_type=base_type)
+        if nm_low and bt_low:
+            vkey = f"{nm_low}|{bt_low}"
+            if (rows := self.repo.get_market_priors(league, item_key=vkey)):
+                return _merge_prior_rows(vkey, rows, reference_p50_exalt)
+            if nm_low in MULTI_BASE_UNIQUES:
+                return None  # Never compare Emerald against a stale collapsed Ruby row!
+        lookup_key = nm_low or raw_key
+        return _merge_prior_rows(lookup_key, self.repo.get_market_priors(league, item_key=lookup_key), reference_p50_exalt)
 
     def list_priors(self, league: str, item_name: str | None = None) -> list[MarketPriorSummary]:
         if item_name and item_name.strip():

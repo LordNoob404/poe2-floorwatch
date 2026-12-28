@@ -23,13 +23,20 @@ def _get_field(obj: Any, name: str, default: Any = None) -> Any:
     return getattr(obj, name, default)
 
 
-def resolve_market_prior_exalt(prior_lookup: Any, league: str, item_name: str) -> float | None:
+def resolve_market_prior_exalt(
+    prior_lookup: Any, league: str, item_name: str, *, base_type: str = ""
+) -> float | None:
     """Safely resolve a positive finite market prior price in Exalts."""
     if prior_lookup is None or not league or not item_name:
         return None
     try:
         fn = prior_lookup.get_item_prior if hasattr(prior_lookup, "get_item_prior") else prior_lookup
-        res = fn(league, item_name) if callable(fn) else None
+        if not callable(fn):
+            return None
+        try:
+            res = fn(league, item_name, base_type=base_type) if base_type else fn(league, item_name)
+        except TypeError:
+            res = fn(league, item_name)
     except Exception:  # noqa: BLE001 - cold-start prior lookup must be fail-safe
         return None
     if res is None:

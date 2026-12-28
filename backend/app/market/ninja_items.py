@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from app.features.corruption import MULTI_BASE_UNIQUES, normalize_unique_base
 from app.market.http_cache import fetch_json_cached
 
 EXCHANGE_URL = "https://poe.ninja/poe2/api/economy/exchange/current/overview"
@@ -128,6 +129,17 @@ def parse_ninja_stash_uniques(
     div_ex, ch_ex = _num(rates.get("divine"), positive=True), _num(rates.get("chaos"), positive=True)
     items_by_id = {i["id"]: i for i in (payload.get("items") or []) if isinstance(i, dict) and isinstance(i.get("id"), str)}
     core_p2e = _resolve_primary_to_exalt(payload, items_by_id, div_ex) if isinstance(payload.get("core"), dict) else None
+    # Detect uniques with >= 2 genuinely distinct normalized baseTypes (e.g. Grand Spectrum Ruby/Emerald/Sapphire).
+    name_bases: dict[str, set[str]] = {}
+    for line in payload["lines"]:
+        if not isinstance(line, dict) or not (nm := str(line.get("name") or "").strip()):
+            continue
+        if (nbt := normalize_unique_base(line.get("baseType"))):
+            name_bases.setdefault(nm.lower(), set()).add(nbt.lower())
+    multi_base_names = {
+        nm for nm, bts in name_bases.items() if len(bts) >= 2 or nm in MULTI_BASE_UNIQUES
+    }
+
     out: dict[str, dict[str, Any]] = {}
     for line in payload["lines"]:
         if not isinstance(line, dict) or not (name := str(line.get("name") or "").strip()):
@@ -139,15 +151,25 @@ def parse_ninja_stash_uniques(
             ex_val = (pval * core_p2e) if (core_p2e and pval) else ((dval * div_ex) if (div_ex and dval) else ((cval * ch_ex) if (ch_ex and cval) else pval))
         if ex_val is None:
             continue
-        lc, key = _int_or_none(line.get("listingCount")), name.lower()
+        lc = _int_or_none(line.get("listingCount"))
+        raw_bt = str(line.get("baseType") or "").strip() or None
+        norm_bt = normalize_unique_base(raw_bt)
+        name_low = name.lower()
+        is_multi = name_low in multi_base_names and bool(norm_bt)
+        key = f"{name_low}|{norm_bt.lower()}" if is_multi else name_low
         if key in out and (out[key]["listing_count"] or 0) >= (lc or 0):
             continue
         spark, trend = _extract_spark(line)
+        disp_name = f"{name} ({norm_bt})" if is_multi else name
         out[key] = {
             "league": league, "source": "poe.ninja", "category": category, "item_key": key,
             "primary_exalt": round(ex_val, 4), "volume_exalt": None, "listing_count": lc,
             "trend_7d_pct": trend, "sparkline": spark, "fetched_at": fetched_at,
-            "meta": {"name": name, "base_type": line.get("baseType"), "item_type": line.get("itemType"), "variant": line.get("variant"), "links": line.get("links")},
+            "meta": {
+                "name": disp_name, "base_name": name, "base_type": norm_bt or raw_bt,
+                "raw_base_type": raw_bt, "item_type": line.get("itemType"),
+                "variant": line.get("variant"), "links": line.get("links"),
+            },
         }
     return list(out.values())
 

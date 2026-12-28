@@ -86,6 +86,7 @@ def _format_display_name(item_key: str, meta_name: str | None = None) -> str:
 
 def _build_price_bands(
     league: str, display_name: str, primary_exalt: float | None, divine_rate: float | None,
+    *, base_name: str | None = None, base_type: str | None = None,
 ) -> list[PriceBandLink]:
     if primary_exalt is None or not math.isfinite(primary_exalt) or primary_exalt <= 0.0:
         return []
@@ -109,11 +110,13 @@ def _build_price_bands(
             price_filter["min"] = int(b_min) if b_min.is_integer() else b_min
         if b_max is not None:
             price_filter["max"] = int(b_max) if b_max.is_integer() else b_max
-        query = {
+        query: dict[str, Any] = {
             "status": {"option": "securable"},
-            "name": display_name,
+            "name": base_name or display_name,
             "filters": {"trade_filters": {"filters": {"price": price_filter}}},
         }
+        if base_type:
+            query["type"] = base_type
         url = _encode_trade_url("https://www.pathofexile.com", False, league, query)
         bands.append(PriceBandLink(label=label, currency=slug, min=b_min, max=b_max, trade_url=url))
     return bands
@@ -260,11 +263,18 @@ async def market_picker(
     market = _get_market(request)
     repo = request.app.state.repo
     meta_names: dict[str, str] = {}
+    meta_variants: dict[str, tuple[str | None, str | None]] = {}
     if hasattr(repo, "get_market_priors"):
         for raw in repo.get_market_priors(resolved, source="poe.ninja"):
             m = raw.get("meta")
+            k = str(raw.get("item_key") or "").strip().lower()
             if isinstance(m, dict) and m.get("name"):
-                meta_names[str(raw.get("item_key") or "").strip().lower()] = str(m["name"]).strip()
+                meta_names[k] = str(m["name"]).strip()
+            if isinstance(m, dict) and "|" in k:
+                meta_variants[k] = (
+                    str(m["base_name"]).strip() if m.get("base_name") else None,
+                    str(m["base_type"]).strip() if m.get("base_type") else None,
+                )
     fx = getattr(request.app.state, "fx", None)
     snap = fx.get_snapshot(resolved) if fx is not None else None
     divine_rate = snap.rates.get("divine") if (snap and snap.rates) else None
@@ -278,10 +288,14 @@ async def market_picker(
     priors.sort(key=lambda p: (p.volume_exalt or 0.0, p.primary_exalt or 0.0), reverse=True)
     items: list[MarketPickerItem] = []
     for p in priors[:limit]:
-        display_name = _format_display_name(p.item_key, meta_names.get(p.item_key.lower()))
-        base_query = {"status": {"option": "securable"}, "name": display_name}
+        pk_low = p.item_key.lower()
+        display_name = _format_display_name(p.item_key, meta_names.get(pk_low))
+        b_name, b_type = meta_variants.get(pk_low, (None, None))
+        base_query: dict[str, Any] = {"status": {"option": "securable"}, "name": b_name or display_name}
+        if b_type:
+            base_query["type"] = b_type
         trade_url = _encode_trade_url("https://www.pathofexile.com", False, resolved, base_query)
-        bands = _build_price_bands(resolved, display_name, p.primary_exalt, divine_rate)
+        bands = _build_price_bands(resolved, display_name, p.primary_exalt, divine_rate, base_name=b_name, base_type=b_type)
         items.append(MarketPickerItem(
             item_key=p.item_key, display_name=display_name, category=p.category, source=p.source,
             primary_exalt=p.primary_exalt, volume_exalt=p.volume_exalt, listing_count=p.listing_count,

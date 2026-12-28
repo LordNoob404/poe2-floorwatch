@@ -19,6 +19,7 @@ from app.api.fx_sync import handle_fx_update
 from app.api.model_lifecycle_api import router as model_lifecycle_router
 from app.api.routes import SSEEventBus, router as api_router
 from app.db.database import DEFAULT_DB_PATH, init_db
+from app.db.maintenance import migrate_multi_base_unique_groups
 from app.db.repository import Repository
 from app.features.extractor import PoE2FeatureExtractor
 from app.fx.service import FXService
@@ -105,6 +106,13 @@ def create_app(
         app.state.fx_retrain_last_ts = {}
         app.state.last_watchlist_alert_ts = {}
 
+        try:
+            with repo._lock, repo._tx() as conn:
+                mig = migrate_multi_base_unique_groups(conn)
+            if any(mig.values()):
+                logger.info("Migrated multi-base unique groups: %s", mig)
+        except Exception as exc:  # pragma: no cover - defensive guard
+            logger.warning("Startup multi-base unique migration skipped: %s", exc)
         try:
             repo.prune_old_events(30)
         except Exception as exc:  # pragma: no cover - defensive guard
